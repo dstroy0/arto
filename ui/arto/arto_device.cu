@@ -9,7 +9,7 @@
 // in the order of tower_host_lift and tower_host_lower (tower_host.c). The host waits only for the bytes that it
 // carries out at the end of the call
 #include "codecs/obsignatio/obsignatio_internal.h"
-#include "../../includes/codecs/tower/tower_lifting.h"
+#include "codecs/tower/tower_lifting.h"
 #include "../../includes/compute/entry/entry_crystal.h"
 #include "platform/platform_device.h"
 #include "memoria_operor/memoria_operor.h"

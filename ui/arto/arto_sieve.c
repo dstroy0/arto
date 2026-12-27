@@ -16,7 +16,7 @@
 // the run restores the kept terms, last first, and compares each sample with the source. Each strip is a bijection
 // (Strip.lean), and the compare checks it on the set itself
 #include "arto_sieve.h"
-#include "../../includes/codecs/kcr/compression.h"
+#include "codecs/kcr/compression.h"
 #include "../../includes/compute/entry/entry_crystal.h"
 #include "../../includes/compute/instrument/noise_catalog/noise_catalog.h"
 #include "platform/platform.h"

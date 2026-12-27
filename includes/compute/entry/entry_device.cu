@@ -3,7 +3,7 @@
 // entry_device.cu: whether a program reaches a device. The engine and the device arto link this file with the
 // device's jobs. A C program with no part of the device links entry_no_device.c in its place. The crystal's C pieces
 // thus call the jobs only where the program holds them
-#include "../../codecs/kcr/compression_floors.h"
+#include "codecs/kcr/compression_floors.h"
 #include "platform/platform.h"
 #include "platform/platform_device.h"
 #include "entry_crystal.h"

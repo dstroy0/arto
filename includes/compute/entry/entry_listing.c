@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry_listing.c: the listing, geff arrays, lanes and the iapx codec
 #include "base/error_frame/error_note.h"
-#include "../../codecs/kcr/compression.h"
-#include "../../codecs/tower/tower_device.h"
+#include "codecs/kcr/compression.h"
+#include "codecs/tower/tower_device.h"
 #include "file_defs/kcr/kcr.h"
 #include "file_defs/kcr/tower_level.h"
 #include "platform/platform.h"
