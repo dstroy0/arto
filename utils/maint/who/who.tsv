@@ -751,3 +751,11 @@ number	source
 0x02ee	utils/test/includes/file_defs/krep/krep_head_check.c
 0x02ef	utils/test/includes/file_defs/krep/krep_shard_check.c
 0x02f0	utils/test/includes/unit/period/period_device_wrap.cu
+0x02f1	deps/base/utils/bench/bench_exact.c
+0x02f2	deps/base/utils/bench/bench_exact_arms.c
+0x02f3	deps/base/utils/test/src/cu/types/file_defs/kqr/kqr_check.c
+0x02f4	deps/base/utils/test/src/cu/types/file_defs/qry/qry_files_check.c
+0x02f5	deps/base/utils/test/src/cu/types/file_defs/qry/qry_named_check.c
+0x02f6	deps/base/utils/test/src/cu/types/file_defs/qry/qry_rows_check.c
+0x02f7	deps/base/utils/test/src/cu/types/file_defs/qry/qry_settled_check.c
+0x02f8	deps/base/utils/test/src/cu/types/file_defs/who/who_check.c
