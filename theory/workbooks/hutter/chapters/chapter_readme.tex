@@ -1,0 +1,44 @@
+\chapter{\texorpdfstring{The workbook is the ledger}{The workbook is the ledger}}
+\label{chap:readme}
+
+\textbf{Purpose:} One place where every experiment on enwik9 is written down beside what is behind it. A reader then knows at a glance which claims are proved, which are measured, which are built but unmeasured, and which are still only theory.
+
+\textbf{Scope:} \texttt{workbooks/\allowbreak{}hutter/\allowbreak{}}: enwik9, the first 10\textasciicircum{}9 bytes of the English Wikipedia dump of 3 March 2006 (MD5 \texttt{e206c3450ac99950df65bf70ef61a12d}), and enwik8, its first 10\textasciicircum{}8 bytes. The front end that turns the XML into streams, and the predictor and coder that code them. No part of the predictor is a neural model: no LSTM, no transformer, no mixer whose weights move by gradient, and no weights trained offline and shipped in the binary.
+
+\section{\texorpdfstring{How an entry is retained}{How an entry is retained}}
+
+Every claim carries one status, and the status says what backs it:
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.3290\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.6710\linewidth-2\tabcolsep\relax}}
+\toprule
+status & what it means \\
+\midrule
+\endhead
+\textbf{proved} & an exact check ran over the whole set and found no exception; the count is given \\
+\textbf{measured} & a number was taken on named samples; the number is given, and whether it survived \\
+\textbf{built} & the code exists and runs; no measurement yet says whether it helps \\
+\textbf{theory} & stated, not built \\
+\textbf{refuted} & measured, and the measurement went against it; retained, with the number, and not tried again blind \\
+\textbf{not so} & fails on its own arithmetic, or breaks a rule of this work, before anything is measured; retained, with the reason \\
+\bottomrule
+\end{longtable}
+}
+
+A claim changes status only when a run changes it, and the run is named. Nothing is deleted from the ledger. An idea that failed stays, with the number that failed it.
+
+\section{\texorpdfstring{Entries}{Entries}}
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4061\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.5939\linewidth-2\tabcolsep\relax}}
+\toprule
+file & what it holds \\
+\midrule
+\endhead
+\hyperref[chap:hutter-table]{hutter\_\allowbreak{}table.md} & the parts of fx2-cmix and the job each does, the rule each part of this work keeps to, and every experiment in a block: what it is, how it is measured, what decides it, and its status \\
+\hyperref[chap:ledger]{ledger.md} & every measurement on enwik8 and enwik9, in the order it was taken, with its samples and its result \\
+\bottomrule
+\end{longtable}
+}
