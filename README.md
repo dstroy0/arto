@@ -1,4 +1,63 @@
-# arto
+# Arto
+
+Arto is a lossless compressor for scientific images and volumes. It compresses a source into its crystal, `.kcr`, and checks the crystal before it reports success.
+
+```sh
+build/arto/arto volume.fits                     # writes volume.fits.kcr and volume.fits.kcs
+build/arto/arto -t volume.fits.kcr              # checks the crystal against its seal
+build/arto/arto -d -o out volume.fits.kcr       # writes volume.fits again, in the folder out
+```
+
+Keep the two files together. The crystal holds the samples, and the construction set, `.kcs`, holds the rest of the source file.
+
+## What it reads
+
+Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack` and FITS. An npy file does not name its axes, and `-a zyx` names them.
+
+**Not every format comes back as a file yet.** Every crystal keeps each sample. The call `-d` also writes the source file again, byte for byte, for these formats:
+
+| source | what comes back |
+| --- | --- |
+| FITS and DICOM | the file |
+| TIFF | the file, where arto can write each of its chunks again |
+| zarr | the store, where its chunks are raw, zstd, or blosc of lz4 |
+
+For any other source, `-d` stops with an error and writes no file. Do not delete such a source.
+
+## Commands
+
+| call | what it does |
+| --- | --- |
+| `arto <source>` | compresses a file, or a folder that is one store |
+| `arto -d [-o <folder>] <in.kcr>` | writes the source again |
+| `arto -t <in.kcr>...` | checks each crystal |
+| `arto -l <in.kcr>...` | lists the size and the root of each crystal |
+| `arto -F <folder> <in.kcr>...` | mounts the sources at the folder, read only, on Linux |
+| `arto -N <source>` | reports what the noise catalog can take out of the source, and writes no file |
+
+The flag `-P size` is the default and keeps the fewest bytes. `-P encode` and `-P decode` favor speed. The flag `-M` gives the bytes of memory that arto works in. A FITS, TIFF or zarr image that does not fit goes into a shard, `.ksh`, in parts.
+
+Run `arto` with no words for every flag. [The manual](https://github.com/dstroy0/orior/blob/main/docs/arto.md) describes each one, and the [ledger](https://github.com/dstroy0/orior/blob/main/theory/workbooks/compression/ledger.md) gives the bytes and the times of each measured run.
+
+## Build
+
+```sh
+git clone --recurse-submodules https://github.com/dstroy0/arto.git && cd arto
+ui/arto/build_arto.sh               # the host program, build/arto/arto
+ui/arto/build_arto_device.sh        # the program that codes on an NVIDIA GPU, build/arto_device/arto
+```
+
+The host build needs a C11 compiler, and the program links no C library. The device build also needs nvcc. The two programs write the same crystal from the same source.
+
+The submodules are MMgr, embedded_types, export and base.
+
+## In this repository
+
+- **The program** ([`ui/arto/`](ui/arto)). It holds the command line and the sieve of the noise catalog.
+- **The bridges** ([`includes/compute/entry/`](includes/compute/entry)). They read a source, write and seal its crystal, and write the source again. The engine of [orior](https://github.com/dstroy0/orior) calls them too.
+- **The period** ([`includes/compute/period/`](includes/compute/period)). It finds the period of each axis of a lattice from exact counts.
+- **The noise catalog** ([`includes/compute/instrument/noise_catalog/`](includes/compute/instrument/noise_catalog)). It holds 45 categories of noise.
+- **The proofs** ([`theory/noise_catalog/`](theory/noise_catalog)). A Lean 4 project states the catalog and the coder, and the checks in [`utils/test/`](utils/test) hold the C to it.
 
 ## Licensing
 
