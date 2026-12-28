@@ -5,5 +5,9 @@ SECURITY.md	0
 docs/condition_of_use.md	0
 docs/licensing.md	0
 theory/README.md	11
+theory/workbooks/compression/README.md	6
+theory/workbooks/compression/build_plan.md	1
+theory/workbooks/compression/compression_table.md	108
+theory/workbooks/compression/ledger.md	9
 utils/maint/README.md	0
 utils/maint/prose/fixtures/machine_reference.md	45

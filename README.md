@@ -37,7 +37,7 @@ For any other source, `-d` stops with an error and writes no file. Do not delete
 
 The flag `-P size` is the default and keeps the fewest bytes. `-P encode` and `-P decode` favor speed. The flag `-M` gives the bytes of memory that arto works in. A FITS, TIFF or zarr image that does not fit goes into a shard, `.ksh`, in parts.
 
-Run `arto` with no words for every flag. [The manual](https://github.com/dstroy0/orior/blob/main/docs/arto.md) describes each one, and the [ledger](https://github.com/dstroy0/orior/blob/main/theory/workbooks/compression/ledger.md) gives the bytes and the times of each measured run.
+Run `arto` with no words for every flag. [The manual](docs/arto.md) describes each one, and the [ledger](theory/workbooks/compression/ledger.md) gives the bytes and the times of each measured run.
 
 ## Build
 
