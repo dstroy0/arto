@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-# SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 # Builds the device arto into build/arto_device/arto. It links the sources of the host arto (build_arto.sh). In it,
 # entry_device.cu takes the place of entry_no_device.c, and arto_device.cu holds the jobs of the device. The device
 # arto is no job of tessera. Its link takes no part of tessera, and it reads no header and links no file of the engine.

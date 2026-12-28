@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_terms.c: the strip and the restore of a term in the 16-bit lane, and the sieve. The strip and the restore share
 // one walk, and only the sign differs. A sum modulo 65,536 undoes a difference modulo 65,536 for every pair of words,
 // which Strip.lean's `lane_restore_strip` proves. No sample can then fall out of the lane

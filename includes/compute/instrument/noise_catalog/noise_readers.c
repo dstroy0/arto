@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_readers.c: the readers of the shapes that need no bound of their own: the page, the depths and the scalar.
 // Each reads the field as it stands, after the terms that the sieve kept before it. A page read after a kept page thus
 // reads what the first page left. A coordinate needs a bound on a departure from the noise, and has no reader yet.

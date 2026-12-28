@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_periodic.c: the reader of periodic interference. The period comes from includes/compute/period, through the
 // body that the program links. A program with a device reads it on the device, and arto on a host with no device reads
 // it on the host. The profile and its depth are walks of the host, along the rows of each frame in the order of memory

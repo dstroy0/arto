@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_periodic.h: the reader of periodic interference, row 36 of the catalog. Its term is the profile of one period p
 // along the rows or along the columns. The profile is the same in each frame and in each line across the axis. The
 // term renders as a depth along its axis, and the depth's strip and restore take it out and put it back.

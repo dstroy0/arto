@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_scales.c: the scale strips, the step and the ranks. Each maps the lane's alphabet onto itself and back, and so
 // the strip is a bijection on every field that it takes. The strip refuses a field whose samples leave the map. It
 // checks every sample before one moves.

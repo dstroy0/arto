@@ -1,5 +1,5 @@
 // orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
-// SPDX-License-Identifier: AGPL-3.0-or-later WITH AdditionRef-Game-exception OR LicenseRef-Commercial OR LicenseRef-Educational
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // period_host.c: the body of the period on a host with no device, for arto. The loops take the steps of the kernels of
 // period_device.cu in the same order. Each key of a shuffle comes from period_line_random, which the kernel also calls.
 // An integer count has no order, and so the histogram, the agreement and each band equal those of the device
