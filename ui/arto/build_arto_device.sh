@@ -17,6 +17,11 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOP="$(cd "$HERE/../.." && pwd)"
+# base and export are the deps of arto. Where arto is a dep of a program, they are the program's own, beside arto
+DEPS="$TOP/deps"
+[ "$(basename "$(dirname "$TOP")")" = deps ] && DEPS="$(dirname "$TOP")"
+BASE_INCLUDES="$DEPS/base/includes"
+EXPORT_INCLUDES="$DEPS/export/includes"
 source "$TOP/utils/maint/engine/build_stamp.sh"
 NAME="${ARTO_NAME:-arto}"
 PROGRAM=("$HERE/arto.c" "$HERE/arto_sieve.c")
@@ -57,30 +62,32 @@ for one in $ARCHES; do
     GENCODE+=(-gencode "arch=compute_${one#sm_},code=${one}")
 done
 
-source "$TOP/ui/cli/toolchain_where.sh"
-source "$TOP/includes/file_defs/file_defs.sh"
-source "$TOP/includes/base/exact_types/exact_types.sh"
+source "$TOP/utils/tools/toolchain_where.sh"
+# the shared objects go into the build folder of arto, and the cache of them follows its headers
+SHARED_OBJECTS_TOP="$TOP"
+source "$BASE_INCLUDES/file_defs/file_defs.sh"
+source "$BASE_INCLUDES/base/exact_types/exact_types.sh"
 
 # the folders whose C arto links, as build_arto.sh names them
-PORTABLE=(../includes/codecs/tower ../includes/file_defs/kcr ../includes/codecs/kcr ../includes/file_defs/krep ../includes/formats/stack
-          ../includes/formats/cfg_json ../includes/formats/zarr ../includes/codecs/zstd ../includes/codecs/inflate
-          ../includes/codecs/deflate ../includes/codecs/lz4 ../includes/codecs/snappy ../includes/codecs/blosc
-          ../includes/formats/tiff ../includes/formats/hdf5 ../includes/codecs/zip ../includes/formats/dicom ../includes/codecs/ljpeg
-          ../includes/formats/npy ../includes/formats/nrrd ../includes/formats/nifti ../includes/formats/parquet
-          ../includes/formats/fits ../includes/codecs/rice ../includes/codecs/plio ../includes/codecs/hcompress
-          ../includes/compute/instrument/noise_catalog)
-INCLUDES=(-I "$TOP/includes/codecs/crc" -I "$TOP/includes/formats/stack" -I "$TOP")
+PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack formats/cfg_json formats/zarr codecs/zstd
+          codecs/inflate codecs/deflate codecs/lz4 codecs/snappy codecs/blosc formats/tiff formats/hdf5 codecs/zip
+          formats/dicom codecs/ljpeg formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
+          codecs/plio codecs/hcompress compute/instrument/noise_catalog)
+INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack" -I "$TOP")
 SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error}.c)
 for portable in "${PORTABLE[@]}"; do
-    INCLUDES+=(-I "$TOP/src/$portable")
-    for source in "$TOP/src/$portable"/*.c; do
-        [ -f "$source" ] && SOURCES+=("$source")
+    for includes in "$TOP/includes" "$BASE_INCLUDES" "$EXPORT_INCLUDES"; do
+        [ -d "$includes/$portable" ] || continue
+        INCLUDES+=(-I "$includes/$portable")
+        for source in "$includes/$portable"/*.c; do
+            [ -f "$source" ] && SOURCES+=("$source")
+        done
     done
 done
-# krep keeps its k-files on the disk through krep_disk.c, with no part of qry. With -s, ksg_writing.c writes each
+# krep keeps its k-files on the disk through krep_disk.c, with no part of qry. With -s, whole_file.c writes each
 # file's seal beside it
-SOURCES+=("$TOP/includes/file_defs/krep/disk/krep_disk.c" "$TOP/includes/file_defs/ksg/ksg_seal.c"
-          "$TOP/includes/file_defs/ksg/ksg_writing.c" "${EXACT_TYPES_INTEGERS[@]}" "${PLATFORM_MOUNT[@]}")
+SOURCES+=("$BASE_INCLUDES/file_defs/krep/disk/krep_disk.c" "$BASE_INCLUDES/file_defs/ksg/ksg_seal.c"
+          "$EXPORT_INCLUDES/base/whole_file/whole_file.c" "${EXACT_TYPES_INTEGERS[@]}" "${PLATFORM_MOUNT[@]}")
 # the shared C of the period that the reader of periodic interference reads. Its device body is among the .cu sources
 SOURCES+=("$TOP/includes/compute/period/period.c")
 
@@ -90,8 +97,8 @@ for source in "${EXACT_TYPES_PLATFORM[@]}"; do
     [[ "$source" == *tessera* ]] || PLATFORM_SOURCES+=("$source")
 done
 CU_SOURCES=("$TOP/includes/compute/entry/entry_device.cu" "$HERE/arto_device.cu"
-            "$TOP/includes/codecs/obsignatio/obsignatio_hash.cu"
-            "$TOP/includes/codecs/kcr/compression_floors.cu" "$TOP/includes/compute/period/period_device.cu")
+            "$BASE_INCLUDES/codecs/obsignatio/obsignatio_hash.cu"
+            "$BASE_INCLUDES/codecs/kcr/compression_floors.cu" "$TOP/includes/compute/period/period_device.cu")
 EXACT_TYPES_PROGRAM_FLAGS=("${INCLUDES[@]}" "${FILE_DEFS_MMGR_FLAGS[@]}")
 rm -f "$BINARY"
 
@@ -101,7 +108,7 @@ MINGW* | MSYS* | CYGWIN*)
     # thin LTO at the link. nvcc accepts MSVC alone as its host compiler. Thus the host pass of each .cu stays
     # MSVC's, as plain objects that lld links beside the bitcode
     CC=clang
-    source "$TOP/includes/program/build_parts/lto_words.sh"
+    source "$EXPORT_INCLUDES/program/build_parts/lto_words.sh"
     TARGET=x86_64-pc-windows-msvc
     EXACT_TYPES_COMPILE_WORDS=(clang "--target=$TARGET" -std=c11 -O2 -g "${LTO_WORDS[@]}")
     EXACT_TYPES_EXTRA=("${INCLUDES[@]}" "${FILE_DEFS_MMGR_FLAGS[@]}")
@@ -125,8 +132,10 @@ MINGW* | MSYS* | CYGWIN*)
         done
         nvcc "${HOST_FLAGS[@]}" -dlink -dlto -cubin "-arch=sm_$arch" -o "$stem.sm_$arch.cubin" "${cubins[@]}" || exit 1
     done
+    # The objects of the .cu sources come before those of the platform. The linker then reads each call of arto before
+    # the weak default of the platform, and takes no second definition
     clang "--target=$TARGET" -g "${LINK_WORDS[@]}" -Wl,/OPT:REF -Wl,/OPT:ICF -o "$BINARY" "${C_OBJECTS[@]}" \
-        "${DEVICE_OBJECTS[@]}" "${CU_OBJECTS[@]}" "${EXACT_TYPES_LIBRARIES[@]}" || exit 1
+        "${CU_OBJECTS[@]}" "${DEVICE_OBJECTS[@]}" "${EXACT_TYPES_LIBRARIES[@]}" || exit 1
     ;;
 *)
     EXACT_TYPES_EXTRA=("${INCLUDES[@]}" "${FILE_DEFS_MMGR_FLAGS[@]}")
