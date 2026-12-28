@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry.h: the calls and records of the crystal's bridges that a program sees. A program reads a source, writes
 // and seals its crystal, and lists a set through them. The engine and arto both call them, and neither one

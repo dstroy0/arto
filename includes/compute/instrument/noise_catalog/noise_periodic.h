@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // noise_periodic.h: the reader of periodic interference, row 36 of the catalog. Its term is the profile of one period p
 // along the rows or along the columns. The profile is the same in each frame and in each line across the axis. The

@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry_names.h: the name that a member of a parent takes on the file system the bridge writes to. A crystal holds
 // each member's name as its source had it. Windows refuses some characters in a name that Linux takes. The Windows

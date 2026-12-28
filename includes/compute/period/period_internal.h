@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // period_internal.h: what period.c and the two bodies share. The shared C holds the lattice, the selection, the null of
 // an axis, the read, the draw and the printed lines. A body holds the count of a pass and the shuffle of a line, and

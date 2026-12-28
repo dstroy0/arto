@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // arto.c: the compressor of a source into its crystal, on the host. It links the crystal's bridges of C in
 // includes/compute/entry. It runs the bodies that the engine runs: the same read, code, seal, read back and bridge. It

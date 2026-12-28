@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // arto_sieve.c: `arto -N`, the sieve of the set N* over one source. The user asked for a report before any file
 // format. The run thus writes no file, and the crystal stays as it is until the sieve shows a gain on real sets.

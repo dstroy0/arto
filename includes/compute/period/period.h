@@ -1,4 +1,4 @@
-// orior - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+// arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // period.h: the period of each axis of one lattice, with the exact counts that decide it. The agreement of a lag is the
 // count of pairs of equal lanes at that lag along the axis. A null shuffles each line along one axis, and the period is
