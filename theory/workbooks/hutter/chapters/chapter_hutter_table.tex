@@ -1,7 +1,7 @@
 \chapter{\texorpdfstring{The hutter table}{The hutter table}}
 \label{chap:hutter-table}
 
-\textbf{Purpose:} Hold every experiment on enwik9 in a block, beside the part of fx2-cmix it answers to and the job that part does. Each experiment names how it is measured and what decides it.
+\textbf{Purpose:} Hold every experiment on enwik9 in a block, beside the part of fx2-cmix it answers to and the job that part does. Each experiment names how a run measures it and what decides it.
 
 \textbf{Scope:} The front end (the XML into streams) and the predictor and coder. The reference is fx2-cmix with its transformer, as its source and writeup give it. Measurements come from \hyperref[chap:ledger]{ledger.md}. Statuses follow \hyperref[chap:readme]{README.md}.
 
@@ -24,7 +24,7 @@ rule & what it says & where it comes from \\
 
 \section{\texorpdfstring{The measure}{The measure}}
 
-\textbf{H0. The coder against the model.} Exact arithmetic coding spends at most ⌈Σ −log₂ p⌉ + 1 bits over a whole stream (C13 of the compression table). The size a predictor gives is therefore Σ −log₂ p over the stream, to within 2 bits, and no coder is needed to measure it. A 32-bit coder adds its own rounding on top, and P10 measures that apart.
+\textbf{H0. The coder against the model.} Exact arithmetic coding spends at most ⌈Σ −log₂ p⌉ + 1 bits over a whole stream (C13 of the compression table). The size a predictor gives is therefore Σ −log₂ p over the stream, to within 2 bits, and its measure needs no coder. A 32-bit coder adds its own rounding on top, and P10 measures that apart.
 
 \section{\texorpdfstring{The parts of fx2-cmix and the job each does}{The parts of fx2-cmix and the job each does}}
 
@@ -32,13 +32,13 @@ rule & what it says & where it comes from \\
 
 {\small
 \setlength{\tabcolsep}{6pt}
-\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.1893\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4783\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3324\linewidth-2\tabcolsep\relax}}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.1892\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4785\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3323\linewidth-2\tabcolsep\relax}}
 \toprule
 part & what it does & source \\
 \midrule
 \endhead
 split & cuts enwik9 at fixed line numbers into intro (29 lines), main and coda & \texttt{readalike\_\allowbreak{}prepr/\allowbreak{}misc.\allowbreak{}h} \\
-article order & puts the 243,425 pages in the order of \texttt{new\_\allowbreak{}article\_\allowbreak{}order}. The list numbers pages that are not redirects. Redirects and unlisted pages go at the end, and the decoder sorts by \texttt{<id>}, so no inverse is stored & \texttt{readalike\_\allowbreak{}prepr/\allowbreak{}article\_\allowbreak{}reorder.\allowbreak{}h} \\
+article order & puts the 243,425 pages in the order of \texttt{new\_\allowbreak{}article\_\allowbreak{}order}. The list numbers pages that are not redirects. Redirects and unlisted pages go at the end. The decoder sorts by \texttt{<id>}, and the file stores no inverse & \texttt{readalike\_\allowbreak{}prepr/\allowbreak{}article\_\allowbreak{}reorder.\allowbreak{}h} \\
 XML split & the header fields of each page go to a header stream: the id as its change from the last, the timestamp as year since 2001, month × 31 + day, and the second in the day. The language links at the end of an article go to a lang stream & \texttt{readalike\_\allowbreak{}prepr/\allowbreak{}phda9\_\allowbreak{}preprocess.\allowbreak{}h}, \texttt{encode\_\allowbreak{}txt\_\allowbreak{}wit} \\
 entities & \texttt{\&amp;}, \texttt{\&quot;}, \texttt{\&lt;}, \texttt{\&gt;} become one byte, and so do \texttt{\&nbsp;}, \texttt{\&ndash;}, \texttt{\&mdash;} behind \texttt{\&amp;}. \texttt{\&\#N;} above 255 becomes byte 5 and the UTF-8 of N & the same, \texttt{hent} to \texttt{hent5} \\
 bracket runs & on every line, runs of 1 and 2 of \texttt{\{ \} [ ] \&} change places & the same, \texttt{hent9} \\
@@ -84,13 +84,13 @@ the byte model & an LSTM of 200 cells trained online in fx2-cmix; a transformer 
 \end{longtable}
 }
 
-The writeup states 0.911 nats a byte for the transformer alone and 1.23 for the LSTM. Neither is measured here.
+The writeup states 0.911 nats a byte for the transformer alone and 1.23 for the LSTM. No run here measures either.
 
 \section{\texorpdfstring{The experiments}{The experiments}}
 
 \subsection{\texorpdfstring{Block F: the front end}{Block F: the front end}}
 
-Each F row is judged by kcr (\texttt{kcr\_\allowbreak{}bytes\_\allowbreak{}check}), which codes blocks of 2 MiB apart. kcr misjudges a step whose gain is reach across the file, such as article order. F9 judges them again under the predictor.
+kcr (\texttt{kcr\_\allowbreak{}bytes\_\allowbreak{}check}) judges each F row. It codes blocks of 2 MiB apart. kcr misjudges a step whose gain is reach across the file, such as article order. F9 judges them again under the predictor.
 
 {\scriptsize
 \setlength{\tabcolsep}{4pt}
@@ -117,11 +117,11 @@ F9 & F1 to F8 again under the predictor & Σ −log₂ p (H0) over each stream &
 
 \subsection{\texorpdfstring{Block P: the predictor and the coder}{Block P: the predictor and the coder}}
 
-Each P row is measured by H0 on enwik8 after F4, as the bytes Σ −log₂ p / 8, and every model that counts comes back exactly in the decoder because it reads only bits already coded.
+H0 measures each P row on enwik8 after F4, as the bytes Σ −log₂ p / 8. Every model that counts comes back exactly in the decoder, because it reads only bits that the coder already wrote.
 
 {\scriptsize
 \setlength{\tabcolsep}{4pt}
-\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.0672\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2588\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1280\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1464\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2511\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1485\linewidth-2\tabcolsep\relax}}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.0673\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2586\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1280\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1464\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2512\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1485\linewidth-2\tabcolsep\relax}}
 \toprule
 id & what & how measured & what decides it & status & waits on \\
 \midrule
@@ -138,7 +138,7 @@ P9 & pretrain: english.dic through the models that count before the stream & the
 P10 & the 32-bit coder against H0 & the coded bytes against Σ −log₂ p / 8 on enwik8 & the rounding loss in bytes & measured on a slice: 517 bytes over Σ −log₂ p / 8 on 4,000,000 bytes, 0.035\% (ledger) & none \\
 P11 & memory: each chosen model's tables and the stream inside R3 & the bytes each table takes, summed & the sum under 10 GB & theory & P2 \\
 P12 & a correction by counts of the last chance, after Midicoth (arXiv 2603.08771): per cell of longest order, byte so far and stretch bin, the sums of chance, bit, count and squared error; the chance moves by the mean error, cut where the error is small against its noise, and not at all under 10 counts & H0, 1 and 2 steps & the size under the best of P3 and P5 & measured on a slice: a step by the longest order takes 5,350 off; the mean of it and a step by the last byte takes 7,871 off, to 1,454,707 bytes (ledger) & none \\
-P13 & the switching of Context Tree Switching (arXiv 1111.3182) in place of P5's fixed decay: each weight takes the rate 1/n of a switch to any other model, so the decay is not chosen by hand & H0 & the size under P5 & refuted on a slice: each rate codes worse than P5, the best by 16,930 (ledger) & none \\
+P13 & the switching of Context Tree Switching (arXiv 1111.3182) in place of P5's fixed decay: each weight takes the rate 1/n of a switch to any other model. No hand chooses the decay & H0 & the size under P5 & refuted on a slice: each rate codes worse than P5, the best by 16,930 (ledger) & none \\
 P14 & universal share (arXiv 0802.2015, 1311.6536): a mixture over every switch rate at once, in place of P13's one rate; here Bayes' rule over the rates 1/n, 1/1024, 1/128 and 1/16 & H0 & the size under P13 & refuted on a slice: 1,633,356 against P5's 1,616,426 (ledger) & none \\
 \bottomrule
 \end{longtable}
