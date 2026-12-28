@@ -759,3 +759,4 @@ number	source
 0x02f6	deps/base/utils/test/src/cu/types/file_defs/qry/qry_rows_check.c
 0x02f7	deps/base/utils/test/src/cu/types/file_defs/qry/qry_settled_check.c
 0x02f8	deps/base/utils/test/src/cu/types/file_defs/who/who_check.c
+0x02f9	deps/export/includes/platform/posix/linux/linux_clipboard_window.c
