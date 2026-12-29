@@ -89,9 +89,19 @@ stores.append(("lz4_copied", "bridge"))
 # OME-NGFF 0.1 names no axes, and its arrays are (t, c, z, y, x)
 image("ngff_01", smooth((1, 2, 3, 48, 48), np.uint16), (1, 1, 1, 48, 48), blosc("lz4", 5, 1), version="0.1")
 stores.append(("ngff_01", "bridge"))
-# blosc of zstd, which the bridge does not code
-image("blosc_zstd", smooth((1, 2, 1, 64, 64), np.uint16), (1, 1, 1, 64, 64), blosc("zstd", 5, 1))
-stores.append(("blosc_zstd", "none"))
+# blosc of zstd at Blosc's levels 1 and 9, zstd's 1 and 22, of zlib, and of blosclz, whose streams keep their matches
+for cname, clevel in (("zstd", 1), ("zstd", 9), ("zlib", 5), ("blosclz", 5)):
+    name = "blosc_%s_l%d" % (cname, clevel)
+    image(name, smooth((1, 2, 1, 64, 64), np.uint16), (1, 1, 1, 64, 32), blosc(cname, clevel, 1))
+    stores.append((name, "bridge"))
+# an array in F order, which the bridge does not code
+root = zarr.open_group(os.path.join(folder, "order_f.zarr"), mode="w")
+root.create_dataset("0", data=smooth((1, 2, 1, 64, 64), np.uint16), chunks=(1, 1, 1, 64, 64),
+                    compressor=blosc("lz4", 5, 1), fill_value=0, order="F")
+root.attrs["multiscales"] = [{"version": "0.4", "datasets": [{"path": "0"}],
+                              "axes": [{"name": axis, "type": "channel" if axis == "c" else "time" if axis == "t"
+                                        else "space"} for axis in "tczyx"]}]
+stores.append(("order_f", "none"))
 # an N5 dataset of raw blocks in a group, whose blocks overhang the edge on each axis. Its axes attribute names x first
 n5_root = zarr.group(store=zarr.n5.N5Store(os.path.join(folder, "n5_raw.n5")), overwrite=True)
 n5_data = n5_root.create_dataset("s0", data=smooth((21, 70, 90), np.uint16), chunks=(8, 32, 40), compressor=None)

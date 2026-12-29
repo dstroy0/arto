@@ -5570,3 +5570,32 @@ level from 1 to 9 under no shuffle, the byte shuffle and the bit shuffle.
 Every coded stream comes back from its plain bytes by the call and the level above. Each raw stream's code takes at
 least its own bytes, or fails for no room. A record of a Blosc chunk of zstd or zlib thus needs the level alone, and
 the release of libzstd for zstd. Status: measured. `blosc_parse` does not yet record these streams.
+
+## A zarr store of Blosc with zstd, zlib or blosclz comes back byte for byte (R8)
+
+`blosc_parse` now records a coded zstd or zlib stream as its size and one word. The word of a zstd stream holds the
+zstd level and the release of libzstd. The word of a zlib stream holds the level. The parse finds the word by writing
+the stream again, through `zstd_libzstd_encode` or `deflate_zlib_encode`, and tries the word of the stream before
+first. `blosc_replay` writes each stream again from its plain bytes and its word. A blosclz stream keeps its record
+with the bytes of its literals taken out, as before.
+
+The code of c-blosc 1.17.0 and 1.21.0 calls `ZSTD_compress` and `compress2` as 1.21.7.dev does. Each release carries
+its own zstd and zlib, though, and the writers follow libzstd 1.5.2 to 1.5.7 and zlib 1.3.1 alone. c-blosc 1.21.6 and
+1.21.7.dev carry zstd 1.5.6 and zlib 1.3.1. `blosc_replay_vectors.py` asks libblosc for the versions it carries. It
+writes zstd and zlib chunks only where they are releases that the writers follow.
+
+| check | chunks or stores | checks | failed |
+|---|---:|---:|---:|
+| `blosc_replay_check`, libblosc 1.21.7.dev from numcodecs 0.16.5 | 1,800 chunks | 12,601 | 0 |
+| the same, with Blosc's level 9 given zstd's level 19 | 1,440 chunks | 10,001 | 40 |
+| `entry_zarr_check`, zarr-python 2.18.7 and c-blosc 1.21.6 | 20 stores | 78 | 0 |
+| arto on zarr v2 stores of numcodecs 0.16.5 | 18 stores | 18 | 0 |
+
+The 1,800 chunks are 360 each of lz4, lz4hc, blosclz, zstd and zlib. They come from 10 inputs at Blosc's levels 1,
+5 and 9, each shuffle, two block sizes and one or four threads. Each lz4, zstd and zlib record takes the size that
+c-blosc's own walk gives: 4 bytes for each stream's size, and 4 more for each coded stream. The 18 stores of
+numcodecs 0.16.5 take zstd and zlib at Blosc's levels 1, 5 and 9 under each shuffle. Each comes back file for file,
+and its construction set holds the records, 476 bytes for the store of zstd at level 9.
+
+The zarr reader of arto now takes Blosc of zstd, zlib and blosclz into the bridge. An array in F order still has no
+bridge, and `-d` refuses it. Blosc of snappy has no record yet. Status: measured.

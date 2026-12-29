@@ -20,7 +20,7 @@ Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, 
 | --- | --- |
 | FITS and DICOM | the file |
 | TIFF | the file, where arto can write each of its chunks again: raw, Deflate, LZW, PackBits, or zstd of libzstd 1.5.2, 1.5.4, 1.5.5, 1.5.6 or 1.5.7 at a level from -7 to 22. A zstd chunk that libtiff writes comes back where it fits in the window of its level and one block more |
-| zarr | the store, where arto can write each of its chunks again: raw, zstd, zlib, gzip, or blosc of lz4 |
+| zarr | the store, where arto can write each of its chunks again: raw, zstd, zlib, gzip, or blosc of lz4, blosclz, zstd or zlib |
 | N5 | the store, where arto can write each of its blocks again: raw, zlib or gzip |
 | HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack` | the file, where arto can write each of its chunks again |
 | Parquet | the file, where arto can write each of its pages again |
