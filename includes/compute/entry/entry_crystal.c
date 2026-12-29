@@ -103,9 +103,12 @@ static int entry_formed(const unsigned short *lanes, const EngineStream *head, E
         ok = entry_ranks_encode(lanes, head->extent, head->parent.element, &keys, &rank_cells, &ranked, &rank_floors,
                                 error);
         entry_head_words(&ranked, head);
-        // the ranks stay where the rule chose them alone, or where they are the fewer bytes of the two
-        if (ok && (((forms & ENTRY_FORM_WORDS) == 0u) ||
-                   (krep_crystal_bytes(&ranked, base) < krep_crystal_bytes(written, base))))
+        // The ranks stay where a head can hold them, and where the rule chose them alone or they are the fewer bytes
+        // of the two. A rule of ranks alone with ranks that no head holds fails
+        const int held = ok && krep_ranks_held(&ranked);
+        ok = ok && (((forms & ENTRY_FORM_WORDS) != 0u) || ENGINE_CHECK(held, &ranked, error, ENGINE_ERROR_REQUEST));
+        if (held && (((forms & ENTRY_FORM_WORDS) == 0u) ||
+                     (krep_crystal_bytes(&ranked, base) < krep_crystal_bytes(written, base))))
         {
             const CompressionCells words_cells = *cells;
             *cells = rank_cells;
@@ -650,16 +653,27 @@ static int entry_tiff_grid(const char *source, const char *axes, unsigned long l
     return ENGINE_CHECK(cut, side, error, ENGINE_ERROR_RESOURCE);
 }
 
+// the names of a list that parquet_leaves gave, and the list, back to the pool
+static void entry_leaves_released(char **leaves)
+{
+    for (unsigned long long leaf = 0ULL; (leaves != EMBED_NULL) && (leaves[leaf] != EMBED_NULL); leaf += 1ULL)
+    {
+        platform_cell_released(leaves[leaf], platform_place_g_program_owner);
+    }
+    platform_cell_released(leaves, platform_place_g_program_owner);
+}
+
 int entry_shard_images(const char *source, const char *axes, unsigned long long lanes_most, unsigned long long *count,
                        int *tiled, EngineError *error)
 {
     *count = 0ULL;
     *tiled = 0;
-    // A zarr store's shard holds each image whole, or as its tiles where the image passes the budget
+    // A zarr store's shard holds each image whole, or as its tiles where the image passes the budget. The count takes
+    // the axes of the ingest, as entry_zarr_shard_ingest does. A store whose axes -a names thus goes into a shard
     if (entry_parent_format(source) == KREP_PARENT_ZARR)
     {
         EntryZarrStore store;
-        const int ok = entry_zarr_store(source, EMBED_NULL, &store, error);
+        const int ok = entry_zarr_store(source, axes, &store, error);
         int fits = 1;
         for (unsigned int array = 0u; ok && (lanes_most != 0ULL) && (array < store.count); array += 1u)
         {
@@ -682,6 +696,14 @@ int entry_shard_images(const char *source, const char *axes, unsigned long long 
         const int ok = entry_tiff_grid(source, axes, lanes_most, EMBED_NULL, tiled, error);
         *count = (*tiled != 0) ? 1ULL : 0ULL;
         return ok;
+    }
+    // a parquet file holds an image for each leaf of its schema, each whole
+    if (entry_parent_format(source) == KREP_PARENT_PARQUET)
+    {
+        char **leaves = EMBED_NULL;
+        *count = parquet_leaves(entry_ingest_tools(), source, &leaves);
+        entry_leaves_released(leaves);
+        return ENGINE_CHECK(*count != 0ULL, source, error, ENGINE_ERROR_REQUEST);
     }
     const int fits = entry_ends(source, ".fits") || entry_ends(source, ".fit") || entry_ends(source, ".fts");
     FitsImagesRequest images = {source, entry_ingest_tools(), EMBED_NULL, 0ULL, count, error};
@@ -722,13 +744,15 @@ int entry_is_shard(const char *path)
 // The writer of a shard's parent, by the parent's format. Each writes the file again a tile at a time from the
 // construction set, and checks its CRC-32 over the pieces in the file's order. A FITS parent also takes whole images
 // as leaves, and a TIFF parent is one grid. A zarr parent is a store of files. Its writer takes whole images alone,
-// each an array at one channel, and writes each file whole
+// each an array at one channel, and writes each file whole. A parquet parent takes the values of each leaf of its
+// schema, whole, and writes each column chunk at its place
 typedef struct
 {
     unsigned int parent;
     FitsShardWriter fits;
     TiffShardWriter tiff;
     ZarrShardWriter zarr;
+    ParquetShardWriter parquet;
     // The base of the shard's crystals (kcr.h): all 0 until the first crystal, then its head's words. The ingest takes
     // them from the first crystal it puts, and a load from the first crystal it reads (entry_base_taken)
     unsigned long long base[KREP_CRYSTAL_HEAD_WORDS];
@@ -760,20 +784,32 @@ static int entry_writer_begun(EntryShardWriter *writer, unsigned int parent, con
     {
         return tiff_shard_begun(&writer->tiff, side, sink, context, entry_ingest_tools()->each, error) == 0L;
     }
+    if (parent == KREP_PARENT_PARQUET)
+    {
+        return parquet_shard_begun(&writer->parquet, side, sink, context, error) == 0L;
+    }
     return ENGINE_CHECK(parent == KREP_PARENT_FITS, &parent, error, ENGINE_ERROR_LOGIC) &&
            (fits_shard_begun(&writer->fits, side, EMBED_NULL, 0ULL, sink, context, error) == 0L);
 }
 
-// 1 where `leaf` of the parent is a grid. A TIFF parent's one leaf always is
+// 1 where `leaf` of the parent is a grid. A TIFF parent's one leaf always is, and a parquet parent's leaf never is
 static int entry_writer_gridded(const EntryShardWriter *writer, const EngineSideBytes *side, unsigned long long leaf)
 {
+    if (writer->parent == KREP_PARENT_PARQUET)
+    {
+        return 0;
+    }
     return (writer->parent == KREP_PARENT_TIFF) || (fits_leaf_grid(side, leaf) != 0ULL);
 }
 
 // the crystals of `leaf` of a parent of the format `parent`: a whole image's one, or a grid's tiles less its constant
-// ones
+// ones. A parquet leaf has one crystal
 static unsigned long long entry_leaf_crystals(unsigned int parent, const EngineSideBytes *side, unsigned long long leaf)
 {
+    if (parent == KREP_PARENT_PARQUET)
+    {
+        return 1ULL;
+    }
     return (parent == KREP_PARENT_TIFF) ? tiff_leaf_crystals(side, leaf) : fits_leaf_crystals(side, leaf);
 }
 
@@ -905,6 +941,11 @@ static int entry_writer_put(EntryShardWriter *writer, int tile, unsigned char *e
         return (tile != 0) ? (zarr_shard_tile(&writer->zarr, elements, count, error) == 0L)
                            : (zarr_shard_image(&writer->zarr, elements, count, error) == 0L);
     }
+    if (writer->parent == KREP_PARENT_PARQUET)
+    {
+        return ENGINE_CHECK(tile == 0, writer, error, ENGINE_ERROR_LOGIC) &&
+               (parquet_shard_leaf(&writer->parquet, elements, count, error) == 0L);
+    }
     return (tile != 0) ? (fits_shard_tile(&writer->fits, elements, count, error) == 0L)
                        : (fits_shard_leaf(&writer->fits, elements, count, error) == 0L);
 }
@@ -923,6 +964,12 @@ static long long entry_writer_ended(EntryShardWriter *writer, int ok, EngineErro
     {
         const long long whole = ok ? zarr_shard_ended(&writer->zarr, error) : -1LL;
         zarr_shard_released(&writer->zarr);
+        return whole;
+    }
+    if (writer->parent == KREP_PARENT_PARQUET)
+    {
+        const long long whole = ok ? parquet_shard_ended(&writer->parquet, error) : -1LL;
+        parquet_shard_released(&writer->parquet);
         return whole;
     }
     fits_shard_released(&writer->fits);
@@ -1617,6 +1664,21 @@ static int entry_fits_shard_side(const EntryCrystalIngest *ingest, unsigned long
     return ok;
 }
 
+// The construction set of a parquet parent's shard. `*leaves` takes the path of each leaf of its schema, each a
+// member. `*count` takes their count. parquet_leaves gives the list on the persistent tier, and the caller gives it back
+// through entry_leaves_released. 1, or 0 with the error set
+static int entry_parquet_shard_side(const EntryCrystalIngest *ingest, char ***leaves, unsigned long long *count,
+                                    EngineSideBytes *side)
+{
+    EngineError *const error = ingest->error;
+    const unsigned int listed = parquet_leaves(entry_ingest_tools(), ingest->source, leaves);
+    *count = listed;
+    const ParquetShardRequest request = {ingest->source, entry_ingest_tools(), side, error};
+    return ENGINE_CHECK(listed != 0u, ingest->source, error, ENGINE_ERROR_REQUEST) &&
+           (parquet_shard_side(&request) == 0L) &&
+           ENGINE_CHECK(side->leaves == listed, side, error, ENGINE_ERROR_LOGIC);
+}
+
 // The crystals an ingest put on a shard: their count, and the bytes and CRC-32 of each part. One cell past the
 // crystals is for the construction set. `roots` holds each crystal's sample root, and `raw_bytes` the lanes' bytes
 typedef struct
@@ -2035,10 +2097,12 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     EngineError *const error = ingest->error;
     EngineSampleRecord *const record = ingest->record;
     record->placed = 1ULL;
-    // A TIFF parent is one array, which goes as a grid. A FITS parent holds an image unit for each leaf
+    // A TIFF parent is one array, which goes as a grid. A FITS parent holds an image unit for each leaf, and a parquet
+    // parent a leaf of its schema
     const unsigned int parent = entry_parent_format(ingest->source);
     unsigned long long images_count = 0ULL;
     unsigned long long *places = EMBED_NULL;
+    char **leaves = EMBED_NULL;
     EngineSideBytes side;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
     int tiled = 0;
@@ -2046,7 +2110,8 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     int ok = (parent == KREP_PARENT_TIFF)
                  ? (entry_tiff_grid(ingest->source, ingest->axes, ingest->lanes_most, &side, &tiled, error) &&
                     ENGINE_CHECK(tiled != 0, ingest->source, error, ENGINE_ERROR_REQUEST))
-                 : entry_fits_shard_side(ingest, &places, &images_count, &side);
+             : (parent == KREP_PARENT_PARQUET) ? entry_parquet_shard_side(ingest, &leaves, &images_count, &side)
+                                               : entry_fits_shard_side(ingest, &places, &images_count, &side);
     entry_phase_timed(ENTRY_PHASE_SIDE, side_begun);
     images_count = (parent == KREP_PARENT_TIFF) ? 1ULL : images_count;
     record->source_read = ok ? 1ULL : 0ULL;
@@ -2090,12 +2155,13 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
         const int grid = entry_writer_gridded(&writer, &side, image);
         ok = !grid || entry_writer_grid(&writer, error);
         const unsigned long long tiles = grid ? entry_writer_tiles(&writer) : 1ULL;
-        // a FITS image unit is the member of its place's decimal
-        char member[32];
-        VerbaLinea named = mmgr_line_over(member, EMBED_SIZEOF(member));
+        // a FITS image unit is the member of its place's decimal, and a parquet leaf the member of its path
+        char decimal[32];
+        VerbaLinea named = mmgr_line_over(decimal, EMBED_SIZEOF(decimal));
         mmgr_line_decimal(&named, (places != EMBED_NULL) ? places[image] : 0ULL, 1u);
-        ok = ok && ENGINE_CHECK(mmgr_line_ok(&named), member, error, ENGINE_ERROR_LOGIC);
+        ok = ok && ENGINE_CHECK(mmgr_line_ok(&named), decimal, error, ENGINE_ERROR_LOGIC);
         (void)mmgr_line_finish(&named);
+        const char *const member = (leaves != EMBED_NULL) ? leaves[image] : decimal;
         // a grid on the device codes its tiles in batches, each with one launch for their large floors
         const int batched = grid && (entry_compression_slots() != EMBED_NULL);
         ok = ok && (!batched ||
@@ -2125,6 +2191,7 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     platform_cell_released(part_crc, platform_place_g_program_owner);
     platform_cell_released(part_bytes, platform_place_g_program_owner);
     platform_cell_released(places, platform_place_g_program_owner);
+    entry_leaves_released(leaves);
     krep_side_release(&side);
     if (ok == 0)
     {

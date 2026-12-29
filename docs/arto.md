@@ -13,16 +13,23 @@ The two builds write the same crystal from the same source.
 
 | call | what it does |
 | --- | --- |
-| `arto [-f] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal,form,...>] <source>` | compresses a file, or a folder that is one store, such as a zarr |
-| `arto -d [-o <folder>] <in.kcr>` | writes the source again |
-| `arto -t <in.kcr>...` | checks each crystal |
-| `arto -l <in.kcr>...` | reads the head of each crystal |
+| `arto [-f] [-k] [-r] [-s] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal,form,...>] <source>...` | compresses each file, or each folder that is one store, such as a zarr |
+| `arto -d [-r] [-o <folder>] <in.kcr>...` | writes each source again |
+| `arto -t [-r] [--tsv] <in.kcr>...` | checks each crystal |
+| `arto -l [-r] [--tsv] <in.kcr>...` | reads the head of each crystal |
+| `arto -h`, `arto -V` | gives the words of each call, or the version |
 | `arto -F <folder> [-o <cache>] <in.kcr>...` | mounts the sources at the folder, read only, on Linux |
 | `arto -N [-m <member>] [-a <axes>] [-n <channel>] [-P <goal>] <source>` | runs the sieve of the noise catalog over the source and reports the bytes, and writes no file |
 
 The flag `-p` with any call gives the time of each phase after the run. The flag `-s` writes a seal, `.ksg`, beside each file of the crystal. Each call that takes a `.kcr` also takes a shard, `.ksh`.
 
-Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack` and FITS.
+The crystal of a source takes its modify time and its mode, and `-d` gives them to each file it writes. A source goes once its crystal checks and the bridge writes it again byte for byte. A format with no bridge keeps its source. The flag `-k` keeps each source, and `-m` and `-n` keep it too.
+
+The flag `-r` walks each folder that is no store for the sources that arto reads. Under `-d`, `-t` and `-l` it walks for the crystals and the shards. The flag `-o` takes one path and no `-r`.
+
+The flag `-q` writes no line of a path that passes, and `-v` adds the time of each path. A run of many paths ends with a line of its counts on the error stream. The flag `--tsv` writes `-t` and `-l` as a table: a line of names, then a line of fields for each path. The flag `-T <threads>` runs the work on that many threads at most. A run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.
+
+Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack`, FITS and Parquet.
 
 ## What the coder favors
 

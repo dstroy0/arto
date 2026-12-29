@@ -36,7 +36,7 @@ mkdir -p "$OUT"
 # codecs. The noise catalog that -N sieves by is the last
 PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack formats/cfg_json formats/zarr codecs/zstd
           codecs/inflate codecs/deflate codecs/lz4 codecs/snappy codecs/blosc formats/tiff formats/hdf5 codecs/zip
-          formats/dicom codecs/ljpeg formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
+          formats/dicom codecs/ljpeg formats/splice formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
           codecs/plio codecs/hcompress compute/instrument/noise_catalog)
 INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack")
 SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error,no_device}.c)
@@ -55,6 +55,9 @@ SOURCES+=("$BASE_INCLUDES/file_defs/krep/disk/krep_disk.c" "$BASE_INCLUDES/file_
           "$EXPORT_INCLUDES/base/whole_file/whole_file.c" "${EXACT_TYPES_INTEGERS[@]}" "${PLATFORM_MOUNT[@]}")
 # The period that the reader of periodic interference reads: the shared C and the host body
 SOURCES+=("$TOP/includes/compute/period/period.c" "$TOP/includes/compute/period/period_host.c")
+# The revision of the tree that `arto -V` gives: the commit, and a mark where the tree has changes past it
+REVISION="$(git -C "$TOP" describe --always --dirty 2> /dev/null || echo unknown)"
+INCLUDES+=("-DARTO_REVISION=\"$REVISION\"")
 case "$(uname -s)" in
 MINGW* | MSYS* | CYGWIN*)
     # On Windows arto compiles with clang for the target of MSVC. Then lld optimizes it whole through thin LTO, as it

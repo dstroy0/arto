@@ -5447,3 +5447,44 @@ repository compiles with gcc and link-time optimization. The byte coder took abo
 - A made file of 2 integrations, 6 reads and 4 outputs gives those counts back. It goes from 331,975 to 270,355 bytes.
 - A made file of 5 integrations goes from 621,755 to 509,420 bytes.
 - In 8 tiles, a made file takes 275,736 bytes. The sieve without the readers takes 324,380.
+
+## The layout of the samples of an RGB TIFF (host)
+
+Arto refuses a TIFF of more than one sample per pixel. The question is the layout that its reader is to give the
+coder. The planar layout puts each sample on a c axis, and each sample codes as a channel of its own. The interleaved
+layout keeps the samples of a pixel side by side, as a contiguous TIFF holds them.
+
+The samples are the TIFFs of the share's `independent` folder that arto refuses for their samples per pixel. tifffile
+decodes 128 of them. The rest are float, 24 or 32 bits, LogLuv, or JPEG that tifffile does not decode. Each file
+becomes two raw zarr stores of the same samples:
+
+- planar: (samples, y, x), one chunk to a sample, under `-a cyx`;
+- interleaved: (y, x times samples), one chunk, under `-a yx`.
+
+Arto wrote both stores back byte for byte, all 256 of them. The bytes on the disk are those of the crystal and the
+construction set together.
+
+| files | raw | planar, crystal | interleaved, crystal | planar, on the disk | interleaved, on the disk | planar smaller |
+|---|---:|---:|---:|---:|---:|---:|
+| 108 under 64 KiB | 1,498,570 | 528,330 | 506,945 | 557,551 | 531,326 | 4 |
+| 20 of 64 KiB and more | 535,004,124 | 1,765,853 | 1,932,717 | 1,771,416 | 1,937,303 | 14 |
+| all 128 | 536,502,694 | 2,294,183 | 2,439,662 | 2,328,967 | 2,468,629 | 18 |
+
+| file | samples | raw | planar, on the disk | interleaved, on the disk |
+|---|---:|---:|---:|---:|
+| libtiffpic pc260001 | 3 | 1,843,200 | 548,422 | 554,823 |
+| gdal sasha | 3 | 1,411,200 | 325,365 | 322,580 |
+| libtiffpic quad-lzw | 3 | 1,179,648 | 97,969 | 130,242 |
+| libtiffpic quad-jpeg | 3 | 1,179,648 | 161,717 | 185,624 |
+
+- On the 20 files of 64 KiB and more, the planar crystals take 8.6% fewer bytes. The planar layout is smaller on 14
+  of them.
+- On the 108 files under 64 KiB, the planar crystals take 4.2% more bytes. The interleaved layout is smaller on 104
+  of them. A planar file holds a crystal for each sample, and on a small file the head of each crystal costs more
+  than the channel saves.
+- In all, the planar layout writes 5.7% fewer bytes on the disk. It takes 98,974 milliseconds against 88,206, 12% more.
+- The interleaved store runs the predictor of x across the samples of a pixel. A reader that gives the coder one
+  element of all the samples of a pixel is a third layout. This run does not test it.
+
+The planar layout writes fewer bytes, and the reader of an RGB TIFF takes it. The interleaved layout is smaller only
+where a file is small.

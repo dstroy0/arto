@@ -4,11 +4,16 @@
 // includes/compute/entry. It runs the bodies that the engine runs: the same read, code, seal, read back and bridge. It
 // links no C library.
 //
-// `arto [-f] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal,form,...>] <source>`
-// compresses a source. A source is a file, or a folder that is one store, such as a zarr. The flag -P names what the
-// coder favors among the forms of a crystal's stream (entry_crystal.h).
-// `arto -d [-o <folder>] <in.kcr>` writes its parent again. `arto -t <in.kcr>...` checks each crystal, and
+// `arto [-f] [-k] [-r] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal,form,...>]
+// <source>...` compresses each source. A source is a file, or a folder that is one store, such as a zarr. The flag -P
+// names what the coder favors among the forms of a crystal's stream (entry_crystal.h).
+// `arto -d [-o <folder>] <in.kcr>...` writes each parent again. `arto -t <in.kcr>...` checks each crystal, and
 // `arto -l <in.kcr>...` reads each crystal's head. The flag -p with any run gives the time of each phase after it.
+//
+// A crystal takes the modify time of its source, and the mode of a file. A source goes once its crystal checks and the
+// bridge writes the whole source again byte for byte. The flag -k keeps it. The flag -r walks a folder for its
+// sources, or for its crystals under -d, -t and -l. The flags -q, -v, --tsv, -T, -h and -V are as arto_usage gives
+// them. The run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.
 //
 // `arto -F <folder> [-o <cache>] <in.kcr>...` mounts the crystals' parents at the folder, read only, until
 // `fusermount3 -u <folder>`. A parent's files show at once. The bridge writes a parent into the cache only as a reader
@@ -32,9 +37,11 @@
 // Each call above takes a .ksh where it takes a .kcr
 #include "../../includes/compute/entry/entry_crystal.h"
 #include "file_defs/krep/disk/krep_disk.h"
+#include "file_defs/ksg/ksg.h"
 #include "platform/platform.h"
 #include "platform/platform_mount.h"
 #include "arto_sieve.h"
+#include "ascii_persona_bitorum/ascii_persona_bitorum.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "embed_atomic.h"
 #include "memoria_operor/memoria_operor.h"
@@ -51,11 +58,31 @@ static const unsigned long long s_pool_bytes = 1ULL << 33;
 #define ARTO_LIST 3u
 #define ARTO_MOUNT 4u
 #define ARTO_SIEVE 5u
+#define ARTO_HELP 6u
+#define ARTO_VERSION 7u
+
+// the revision of the tree that the build compiled, which build_arto.sh names
+#ifndef ARTO_REVISION
+#define ARTO_REVISION "unknown"
+#endif
 
 typedef struct
 {
     unsigned int mode;
     int force;
+    // 1 where -k keeps each source after its crystal checks
+    int keep;
+    // 1 where -r walks each folder that is no store for its sources
+    int recursive;
+    // 1 where -q writes no line of a source that passes, and 1 where -v adds the time of each and the summary
+    int quiet;
+    int verbose;
+    // 1 where --tsv writes the lines of -t and -l as a table of tabs
+    int tsv;
+    // the threads that -T names at most, 0 where it names none
+    unsigned int threads;
+    // 1 where -n names a channel
+    int channeled;
     // 1 where -p asks for the time of each phase after the run
     int phases;
     // 1 where -s asks for a seal (.ksg) beside each file of the crystal
@@ -64,7 +91,10 @@ typedef struct
     // the folder that -F mounts
     const char *folder;
     const char *member;
+    // The letters of -a in lower case, as the engine names its axes, or EMBED_NULL where -a names none. A writer of
+    // TIFF or OME names them in upper case, and -a takes either
     const char *axes;
+    char axes_folded[ENGINE_ARRAY_RANK + 1u];
     unsigned int channel;
     unsigned long long memory;
     // what -P asks the coder to favor among the forms (entry_crystal.h)
@@ -73,6 +103,11 @@ typedef struct
     int argc;
     char **argv;
 } ArtoArgs;
+
+// The words of the run that each line reads, -q and --tsv. The process sets them once, before its first path, and
+// keeps them to its end
+static int s_arto_quiet = 0;
+static int s_arto_tsv = 0;
 
 static unsigned long long arto_length(const char *text)
 {
@@ -88,12 +123,8 @@ static int arto_same(const char *left, const char *right)
 // 1 where the `length` bytes at `word` are the text `name`
 static int arto_word_is(const char *word, unsigned long long length, const char *name)
 {
-    unsigned long long at = 0ULL;
-    while ((at < length) && (name[at] != '\0') && (name[at] == word[at]))
-    {
-        at += 1ULL;
-    }
-    return (at == length) && (name[at] == '\0');
+    return (arto_length(name) == length) &&
+           (EMBED_CALL(memor.cmp, MemoriaCfg, .src = word, .other = name, .bytes = (embed_word)length) == 0);
 }
 
 // The preference that -P names: goals and forms, split by commas. One goal at most, and the size where -P names none.
@@ -111,11 +142,8 @@ static int arto_preferred(const char *text, EntryPrefer *prefer)
     const char *word = text;
     for (;;)
     {
-        unsigned long long length = 0ULL;
-        while ((word[length] != '\0') && (word[length] != ','))
-        {
-            length += 1ULL;
-        }
+        const unsigned long long length =
+            EMBED_CALL(cellul.span_not, CatenaFinitaCfg, .src = word, .cap = PLATFORM_TEXT_TO_TERMINATOR, .other = ",");
         int known = 0;
         for (unsigned int at = 0u; at < 3u; at += 1u)
         {
@@ -142,9 +170,10 @@ static int arto_preferred(const char *text, EntryPrefer *prefer)
     }
 }
 
+// The line on the error stream where `errors` is 1, else on the output. Under -q a line of the output goes nowhere
 static void arto_say(int errors, VerbaLinea *line)
 {
-    if (mmgr_line_ok(line))
+    if (mmgr_line_ok(line) && ((errors != 0) || (s_arto_quiet == 0)))
     {
         const embed_word length = mmgr_line_finish(line);
         platform_terminal_write(errors, line->out, length);
@@ -156,15 +185,27 @@ static void arto_text(int errors, const char *text)
     platform_terminal_write(errors, text, arto_length(text));
 }
 
-static void arto_usage(void)
+// the use of arto, on the error stream where `errors` is 1
+static void arto_usage(int errors)
 {
-    arto_text(1,
-              "use: arto [-f] [-s] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>]\n"
-              "     [-P <goal,form,...>] <source>\n"
+    arto_text(errors,
+              "use: arto [-f] [-k] [-r] [-s] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>]\n"
+              "     [-P <goal,form,...>] <source>...\n"
               "     a source is a file, or a folder that is one store, such as a zarr\n"
-              "     arto -d [-o <folder>] <in.kcr>\n"
-              "     arto -t <in.kcr>...\n"
-              "     arto -l <in.kcr>...\n"
+              "     arto -d [-r] [-o <folder>] <in.kcr>...\n"
+              "     arto -t [-r] [--tsv] <in.kcr>...\n"
+              "     arto -l [-r] [--tsv] <in.kcr>...\n"
+              "     arto -h | --help, and arto -V | --version\n"
+              "     the crystal of a source takes its modify time and its mode, and -d gives them to each file\n"
+              "     it writes. A source goes once its crystal checks and the bridge writes it again byte for byte.\n"
+              "     A format with no bridge keeps its source, and -k keeps each source. -m and -n keep it too\n"
+              "     -r walks each folder that is no store for the sources that arto reads, or for the crystals\n"
+              "     (.kcr) and the shards (.ksh) under -d, -t and -l. -o takes one path and no -r\n"
+              "     -q writes no line of a path that passes, and -v adds the time of each path. A run of many\n"
+              "     paths ends with a line of its counts on the error stream. A run ends with 0 where each path\n"
+              "     passes, 1 where one fails, and 2 where arto cannot read the words\n"
+              "     --tsv writes -t and -l as a table: a line of names, then a line of fields for each path\n"
+              "     -T <threads> runs the work on that many threads at most\n"
               "     arto -F <folder> [-o <cache>] <in.kcr>...\n"
               "     arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>\n"
               "     -N runs the sieve of the noise catalog over the source and writes no file. Under the size\n"
@@ -173,8 +214,8 @@ static void arto_usage(void)
               "     -F mounts each parent at <folder>/<in.kcr>.parent, read only, and writes a parent into the\n"
               "     cache (<folder>.cache where -o names none) as a reader opens one of its files; Linux alone\n"
               "     a FITS source of many images gives <source>.ksh, a shard, and -d, -t and -l take it\n"
-              "     a zarr store whose chunks are raw, zstd, or blosc of lz4 gives a shard too, and -d writes each\n"
-              "     file back\n"
+              "     a zarr store whose chunks are raw, zstd, zlib, gzip, or blosc of lz4 gives a shard too, and so\n"
+              "     does an N5 store whose blocks are raw, zlib or gzip. -d writes each file back\n"
               "     -M is the bytes of arto's memory, the pool where none is named; a FITS or TIFF image whose\n"
               "     crystal passes it goes into a shard as tiles, and -a names the axes of a TIFF's tiles\n"
               "     -s writes a seal (.ksg) beside each file of the crystal; arto writes none without it\n"
@@ -228,12 +269,53 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
         const char *const word = argv[at];
         const int valued = arto_same(word, "-o") || arto_same(word, "-m") || arto_same(word, "-a") ||
                            arto_same(word, "-n") || arto_same(word, "-M") || arto_same(word, "-F") ||
-                           arto_same(word, "-P");
+                           arto_same(word, "-P") || arto_same(word, "-T");
         if (valued && ((at + 1) >= argc))
         {
             return 0;
         }
-        if (arto_same(word, "-F"))
+        if (arto_same(word, "-h") || arto_same(word, "--help"))
+        {
+            args->mode = ARTO_HELP;
+        }
+        else if (arto_same(word, "-V") || arto_same(word, "--version"))
+        {
+            args->mode = ARTO_VERSION;
+        }
+        else if (arto_same(word, "-k"))
+        {
+            args->keep = 1;
+        }
+        else if (arto_same(word, "-r"))
+        {
+            args->recursive = 1;
+        }
+        else if (arto_same(word, "-q"))
+        {
+            args->quiet = 1;
+        }
+        else if (arto_same(word, "-v"))
+        {
+            args->verbose = 1;
+        }
+        else if (arto_same(word, "--tsv"))
+        {
+            args->tsv = 1;
+        }
+        else if (arto_same(word, "-T"))
+        {
+            const char *end = EMBED_NULL;
+            const unsigned long long threads =
+                EMBED_CALL(cellul.to_ulong_in, TransfiguroCfg, .src = argv[at + 1], .end = &end, .base = 10);
+            if ((end == EMBED_NULL) || (*end != '\0') || (end == argv[at + 1]) || (threads == 0ULL) ||
+                (threads > PLATFORM_EACH_WORKERS))
+            {
+                return 0;
+            }
+            // the count is at most PLATFORM_EACH_WORKERS, and it fits an unsigned int
+            args->threads = (unsigned int)threads;
+        }
+        else if (arto_same(word, "-F"))
         {
             args->mode = ARTO_MOUNT;
             args->folder = argv[at + 1];
@@ -283,7 +365,20 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
         }
         else if (arto_same(word, "-a"))
         {
-            args->axes = argv[at + 1];
+            const char *const letters = argv[at + 1];
+            const unsigned long long count = arto_length(letters);
+            // an array has ENGINE_ARRAY_RANK axes at max, and -a names each of them once
+            if ((count == 0ULL) || (count > ENGINE_ARRAY_RANK))
+            {
+                return 0;
+            }
+            for (unsigned long long letter = 0ULL; letter < count; letter += 1ULL)
+            {
+                // Explicit casts read the byte as its code point, and take the folded letter back as a char
+                args->axes_folded[letter] = (char)EMBED_CALL(ascii.lower, AsciiCfg, .byte = (embed_u8)letters[letter]);
+            }
+            args->axes_folded[count] = '\0';
+            args->axes = args->axes_folded;
         }
         else if (arto_same(word, "-n"))
         {
@@ -295,6 +390,7 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
                 return 0;
             }
             args->channel = (unsigned int)channel;
+            args->channeled = 1;
         }
         else if (arto_same(word, "-M"))
         {
@@ -316,11 +412,20 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
     }
     args->first_path = at;
     const int paths = argc - at;
-    // a compress and a decompress take one path, since -o names one output. A mount takes many, its parents side by
-    // side. The sieve prices every form. A form that -P names there would change nothing
+    if ((args->mode == ARTO_HELP) || (args->mode == ARTO_VERSION))
+    {
+        return 1;
+    }
+    // The flag -o names one output. A run with -o thus takes one path and walks no folder. A mount takes many, its parents
+    // side by side, and the sieve takes one. The sieve prices every form, and a form that -P names there changes
+    // nothing. Only -t and -l write a table
+    const int walked = (args->mode == ARTO_COMPRESS) || (args->mode == ARTO_DECOMPRESS) || (args->mode == ARTO_TEST) ||
+                       (args->mode == ARTO_LIST);
     const int formless = (args->mode != ARTO_SIEVE) || (args->prefer.forms == 0u);
-    return (paths >= 1) && formless &&
-           ((args->mode == ARTO_TEST) || (args->mode == ARTO_LIST) || (args->mode == ARTO_MOUNT) || (paths == 1));
+    const int one = (args->mode == ARTO_SIEVE) || ((args->out != EMBED_NULL) && (args->mode != ARTO_MOUNT));
+    const int tabled = (args->tsv == 0) || (args->mode == ARTO_TEST) || (args->mode == ARTO_LIST);
+    return (paths >= 1) && formless && tabled && ((args->recursive == 0) || (walked && (args->out == EMBED_NULL))) &&
+           ((one == 0) || (paths == 1));
 }
 
 // The pool of the run: the bytes that -M names, as the window's pool is the budget its setting names. The words
@@ -343,9 +448,400 @@ static int arto_suffixed(char *out, embed_word capacity, const char *path, const
     return formed;
 }
 
-static int arto_compress(const ArtoArgs *args)
+// the name of a path after its last folder
+static const char *arto_base(const char *path)
 {
-    const char *const source = args->argv[args->first_path];
+    // a path takes the slash on every system, and the separator of its own system too
+    const char separators[3] = {'/', platform_separator()[0], '\0'};
+    const embed_word length = arto_length(path);
+    return &path[length -
+                 EMBED_CALL(cellul.span_not_last, CatenaFinitaCfg, .src = path, .cap = length, .other = separators)];
+}
+
+// 1 where `path` ends in `suffix`
+static int arto_ends(const char *path, const char *suffix)
+{
+    const embed_word length = arto_length(path);
+    const embed_word suffix_length = arto_length(suffix);
+    return (length >= suffix_length) && arto_same(&path[length - suffix_length], suffix);
+}
+
+// 1 where `path` names a file of a crystal or a shard: the crystal, its construction set, a seal, or the shard
+static int arto_crystal_file(const char *path)
+{
+    return arto_ends(path, ENTRY_CRYSTAL_SUFFIX) || arto_ends(path, KREP_CONSTRUCTION_SUFFIX) ||
+           arto_ends(path, KSG_SUFFIX) || arto_ends(path, ENTRY_SHARD_SUFFIX);
+}
+
+// The modify time of `from` given to `to`, and its mode too where `moded` is 1. Where the system refuses one of them,
+// `to` keeps its own
+static void arto_stamped(const char *from, const char *to, int moded)
+{
+    unsigned long long modified = 0ULL;
+    unsigned int mode = 0u;
+    if (platform_file_modified(from, &modified))
+    {
+        (void)platform_file_modified_set(to, modified);
+    }
+    if ((moded != 0) && platform_file_mode(from, &mode))
+    {
+        (void)platform_file_mode_set(to, mode);
+    }
+}
+
+// The file at `path` removed. A remove on POSIX does not read the file's mode. Windows refuses a file with no bit of a
+// write. The file thus takes the bit of a write before the remove, and it takes its mode back where the remove fails.
+// 1 where the file went
+static int arto_file_gone(const char *path)
+{
+    unsigned int mode = 0u;
+    const int read_only = platform_file_mode(path, &mode) && ((mode & 0200u) == 0u);
+    if (read_only)
+    {
+        (void)platform_file_mode_set(path, mode | 0200u);
+    }
+    const int gone = platform_file_removed(path);
+    if (read_only && (gone == 0))
+    {
+        (void)platform_file_mode_set(path, mode);
+    }
+    return gone;
+}
+
+// what a walk hears of one path: a file, a folder before its entries, or a folder after them
+#define ARTO_WALK_FILE 0u
+#define ARTO_WALK_FOLDER 1u
+#define ARTO_WALK_LEFT 2u
+
+typedef struct ArtoWalk ArtoWalk;
+
+// The call of a walk on each path below its folder. On a folder before its entries, it gives 1 where the walk goes
+// into the folder
+typedef int (*ArtoWalkEach)(ArtoWalk *walk, unsigned int event);
+
+// A walk of a folder. `path` holds the path of the entry that the walk hears. Each name goes after the folder of the
+// start, with a slash before it. A walk reads one entry at a time, and so it keeps no list of the tree
+struct ArtoWalk
+{
+    char path[ENTRY_PATH_CAPACITY];
+    unsigned long long length;
+    // the length of the folder where the walk starts, before the slash of its first entry
+    unsigned long long root;
+    ArtoWalkEach each;
+    void *context;
+    // the entries that the walk heard, and 1 where the folder of the last left event gave no entry
+    unsigned long long heard;
+    int empty;
+    // 1 where a path did not fit or a folder did not list
+    int failed;
+};
+
+static void arto_walk_heard(void *context, const char *name, int folder)
+{
+    ArtoWalk *const walk = (ArtoWalk *)context;
+    const unsigned long long length = walk->length;
+    const unsigned long long name_length = arto_length(name);
+    walk->heard += 1ULL;
+    if ((length + 1ULL + name_length) >= EMBED_SIZEOF(walk->path))
+    {
+        walk->failed = 1;
+        return;
+    }
+    walk->path[length] = '/';
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = &walk->path[length + 1ULL], .src = name,
+               .bytes = (embed_word)name_length + 1u);
+    walk->length = length + 1ULL + name_length;
+    if (folder == 0)
+    {
+        (void)walk->each(walk, ARTO_WALK_FILE);
+    }
+    else if (walk->each(walk, ARTO_WALK_FOLDER) != 0)
+    {
+        const unsigned long long before = walk->heard;
+        walk->failed |= (platform_folder_listed(walk->path, arto_walk_heard, walk) == 0) ? 1 : 0;
+        walk->empty = (walk->heard == before) ? 1 : 0;
+        (void)walk->each(walk, ARTO_WALK_LEFT);
+    }
+    walk->length = length;
+    walk->path[length] = '\0';
+}
+
+// The walk of the folder at `folder`, each path below it handed to `each` with `context`, in the order that the
+// system lists them. 1, or 0 where a path did not fit or a folder did not list
+static int arto_walked(ArtoWalk *walk, const char *folder, ArtoWalkEach each, void *context)
+{
+    // a folder's path may end in separators, and the names go after one slash
+    const char separators[3] = {'/', platform_separator()[0], '\0'};
+    const embed_word given = arto_length(folder);
+    const embed_word trailing =
+        EMBED_CALL(cellul.span_last, CatenaFinitaCfg, .src = folder, .cap = given, .other = separators);
+    const embed_word length = ((given - trailing) != 0u) ? (given - trailing) : given;
+    if (length >= EMBED_SIZEOF(walk->path))
+    {
+        return 0;
+    }
+    EMBED_CALL(memor.cpy, MemoriaCfg, .dst = walk->path, .src = folder, .bytes = length);
+    walk->path[length] = '\0';
+    walk->length = length;
+    walk->root = length;
+    walk->each = each;
+    walk->context = context;
+    walk->heard = 0ULL;
+    walk->empty = 0;
+    walk->failed = (platform_folder_listed(walk->path, arto_walk_heard, walk) == 0) ? 1 : 0;
+    return walk->failed == 0;
+}
+
+// One file of a parent, as entry_parent_listed hears it. It holds the start of its name in the text of the names, and
+// the length of the name. It also holds the file's bytes, and 1 once a file of the source matches it
+typedef struct
+{
+    unsigned long long name_at;
+    unsigned long long name_length;
+    unsigned long long bytes;
+    unsigned long long matched;
+} ArtoParentFile;
+
+// The files of a parent. The pass of the count leaves `files` EMBED_NULL, and counts the files and the bytes of
+// their names. The pass of the fill writes them into the cells that the counts sized
+typedef struct
+{
+    ArtoParentFile *files;
+    char *names;
+    unsigned long long count;
+    unsigned long long name_bytes;
+    unsigned long long capacity;
+    unsigned long long name_capacity;
+} ArtoParentList;
+
+static int arto_parent_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+{
+    ArtoParentList *const list = (ArtoParentList *)context;
+    if (list->files != EMBED_NULL)
+    {
+        // the pass of the fill hears only the files that the pass of the count heard
+        if ((list->count >= list->capacity) || ((list->name_bytes + name_length) > list->name_capacity))
+        {
+            return 0;
+        }
+        ArtoParentFile *const file = &list->files[list->count];
+        file->name_at = list->name_bytes;
+        file->name_length = name_length;
+        file->bytes = bytes;
+        file->matched = 0ULL;
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = &list->names[list->name_bytes], .src = name,
+                   .bytes = (embed_word)name_length);
+    }
+    list->count += 1ULL;
+    list->name_bytes += name_length;
+    return 1;
+}
+
+// the text of the names that the order of the files reads, for the sort and the search
+static const char *s_arto_sorting = EMBED_NULL;
+
+// Two names in the order of their bytes. A name comes before each longer name that starts with it
+static int arto_names_ordered(const char *left, unsigned long long left_length, const char *right,
+                              unsigned long long right_length)
+{
+    const unsigned long long shorter = (left_length < right_length) ? left_length : right_length;
+    const embed_iword order =
+        EMBED_CALL(memor.cmp, MemoriaCfg, .src = left, .other = right, .bytes = (embed_word)shorter);
+    if (order != 0)
+    {
+        return (order < 0) ? -1 : 1;
+    }
+    return (left_length < right_length) ? -1 : ((left_length > right_length) ? 1 : 0);
+}
+
+static int arto_files_ordered(const void *left, const void *right)
+{
+    const ArtoParentFile *const one = (const ArtoParentFile *)left;
+    const ArtoParentFile *const other = (const ArtoParentFile *)right;
+    return arto_names_ordered(&s_arto_sorting[one->name_at], one->name_length, &s_arto_sorting[other->name_at],
+                              other->name_length);
+}
+
+// the key of a search of the files: a name and its length
+typedef struct
+{
+    const char *name;
+    unsigned long long length;
+} ArtoName;
+
+static int arto_file_found(const void *key, const void *element)
+{
+    const ArtoName *const name = (const ArtoName *)key;
+    const ArtoParentFile *const file = (const ArtoParentFile *)element;
+    return arto_names_ordered(name->name, name->length, &s_arto_sorting[file->name_at], file->name_length);
+}
+
+static void arto_parent_released(ArtoParentList *list)
+{
+    platform_cell_released(list->names, platform_place_g_program_owner);
+    platform_cell_released(list->files, platform_place_g_program_owner);
+    list->names = EMBED_NULL;
+    list->files = EMBED_NULL;
+}
+
+// The files of the parent of `crystal`, in the order of their names, into `list`. 1, or 0 where the bridge did not
+// list them. arto_parent_released gives the cells back
+static int arto_parent_read(const char *crystal, ArtoParentList *list)
+{
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = list, .bytes = EMBED_SIZEOF(*list), .val = 0);
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    if (entry_parent_listed(crystal, arto_parent_heard, list, &error) == 0)
+    {
+        return 0;
+    }
+    const unsigned long long count = list->count;
+    const unsigned long long name_bytes = list->name_bytes;
+    // the files and their names live until the source goes or stays, within the call of one compress: cells of the
+    // temporary tier
+    list->files = (ArtoParentFile *)platform_cell_cleared((embed_word)count + 1u, EMBED_SIZEOF(ArtoParentFile),
+                                                          platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+    list->names = (char *)platform_cell_taken((embed_word)name_bytes + 1u, platform_place_g_program_owner,
+                                              PLATFORM_TIER_TEMPORARY);
+    list->capacity = count;
+    list->name_capacity = name_bytes;
+    list->count = 0ULL;
+    list->name_bytes = 0ULL;
+    int ok = (list->files != EMBED_NULL) && (list->names != EMBED_NULL) &&
+             (entry_parent_listed(crystal, arto_parent_heard, list, &error) != 0) && (list->count == count);
+    if (ok && (count > 1ULL))
+    {
+        // the room of the sort, on the temporary tier, which goes back as the sort ends
+        void *const room = platform_cell_taken((embed_word)count * EMBED_SIZEOF(ArtoParentFile),
+                                               platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+        s_arto_sorting = list->names;
+        ok = (room != EMBED_NULL) &&
+             (EMBED_CALL(memor.sort, MemoriaCfg, .dst = list->files, .bytes = EMBED_SIZEOF(ArtoParentFile),
+                         .scratch = room, .count = (embed_word)count, .order = arto_files_ordered) != 0);
+        platform_cell_released(room, platform_place_g_program_owner);
+    }
+    if (ok == 0)
+    {
+        arto_parent_released(list);
+    }
+    return ok;
+}
+
+// The check of a folder against the files of its parent, and then the removal of the files that matched
+typedef struct
+{
+    ArtoParentList *list;
+    unsigned long long matched;
+    // 1 where a file of the folder is no file of the parent, or a folder holds nothing or is a link
+    int differs;
+    // 1 for the walk of the removal, and the paths that did not go
+    int removing;
+    unsigned long long stayed;
+} ArtoSourceCheck;
+
+// the file of the parent of the name of the walk's path under its start, or EMBED_NULL where none has it
+static ArtoParentFile *arto_file_of(const ArtoWalk *walk, ArtoParentList *list)
+{
+    const ArtoName key = {&walk->path[walk->root + 1ULL], walk->length - walk->root - 1ULL};
+    s_arto_sorting = list->names;
+    const ArtoParentFile *const found = (const ArtoParentFile *)platform_sorted_found(
+        &key, list->files, (embed_word)list->count, EMBED_SIZEOF(ArtoParentFile), arto_file_found);
+    // the search gives an element of the files or EMBED_NULL, and its index thus lies within them
+    return (found != EMBED_NULL) ? &list->files[found - list->files] : EMBED_NULL;
+}
+
+static int arto_source_heard(ArtoWalk *walk, unsigned int event)
+{
+    ArtoSourceCheck *const check = (ArtoSourceCheck *)walk->context;
+    if (event == ARTO_WALK_FOLDER)
+    {
+        // A link to a folder lists as a folder. A walk into it reaches files outside the source, and so it stays
+        const int linked = platform_path_linked(walk->path);
+        check->differs |= linked;
+        return (linked == 0) ? 1 : 0;
+    }
+    if (event == ARTO_WALK_LEFT)
+    {
+        if (check->removing != 0)
+        {
+            check->stayed += platform_folder_removed(walk->path) ? 0ULL : 1ULL;
+        }
+        else
+        {
+            // no parent writes a folder that holds nothing, and so the source differs from its parent
+            check->differs |= walk->empty;
+        }
+        return 1;
+    }
+    ArtoParentFile *const file = arto_file_of(walk, check->list);
+    if (check->removing != 0)
+    {
+        // only a file that the check matched goes
+        const int gone = (file != EMBED_NULL) && (file->matched != 0ULL) && arto_file_gone(walk->path);
+        check->stayed += gone ? 0ULL : 1ULL;
+        return 1;
+    }
+    unsigned long long bytes = 0ULL;
+    const int same = (file != EMBED_NULL) && (file->matched == 0ULL) && (platform_path_linked(walk->path) == 0) &&
+                     platform_file_size(walk->path, &bytes) && (bytes == file->bytes);
+    if (same)
+    {
+        file->matched = 1ULL;
+        check->matched += 1ULL;
+    }
+    check->differs |= (same == 0) ? 1 : 0;
+    return 1;
+}
+
+// The source at `source` removed, where the parent of the crystal at `crystal` is all of the source. The bridge wrote
+// that parent again byte for byte before this call. A file goes where the parent is that one file, of its name and its
+// bytes. A folder goes where its files and the parent's files are the same, of the same bytes. A source with a link in
+// it stays. The answer is EMBED_NULL where the source went, else the reason that it stays
+static const char *arto_source_removed(const char *source, const char *crystal)
+{
+    ArtoParentList list;
+    if (arto_parent_read(crystal, &list) == 0)
+    {
+        return "its parent's files did not list";
+    }
+    const char *why = EMBED_NULL;
+    if (platform_path_linked(source))
+    {
+        why = "it is a link";
+    }
+    else if (platform_folder_is(source) == 0)
+    {
+        const char *const base = arto_base(source);
+        unsigned long long bytes = 0ULL;
+        const int whole = (list.count == 1ULL) && platform_file_size(source, &bytes) &&
+                          (bytes == list.files[0].bytes) &&
+                          (arto_names_ordered(list.names, list.files[0].name_length, base, arto_length(base)) == 0);
+        why = (whole == 0)                    ? "its parent is not the whole file"
+              : (arto_file_gone(source) == 0) ? "the system did not remove it"
+                                              : EMBED_NULL;
+    }
+    else
+    {
+        // the walk holds a path's bytes, and so it takes a cell of the temporary tier for the call
+        ArtoWalk *const walk = (ArtoWalk *)platform_cell_cleared(
+            1u, EMBED_SIZEOF(ArtoWalk), platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+        ArtoSourceCheck check = {&list, 0ULL, 0, 0, 0ULL};
+        const int whole = (walk != EMBED_NULL) && arto_walked(walk, source, arto_source_heard, &check) &&
+                          (check.differs == 0) && (check.matched == list.count);
+        check.removing = 1;
+        const int gone = whole && arto_walked(walk, source, arto_source_heard, &check) && (check.stayed == 0ULL) &&
+                         platform_folder_removed(source);
+        why = (whole == 0)  ? "its files are not those of its parent"
+              : (gone == 0) ? "the system did not remove each of its files"
+                            : EMBED_NULL;
+        platform_cell_released(walk, platform_place_g_program_owner);
+    }
+    arto_parent_released(&list);
+    return why;
+}
+
+static int arto_compress(const ArtoArgs *args, const char *source)
+{
     char crystal[ENTRY_PATH_CAPACITY];
     EngineError error;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
@@ -388,9 +884,11 @@ static int arto_compress(const ArtoArgs *args)
         arto_failed(source, "-a takes no image tiled under -M", &error);
         return 0;
     }
-    // A zarr store's files come back from its shard alone. A store of one image thus goes into a shard too
-    const int sharded =
-        (images >= 2ULL) || (tiled != 0) || ((images != 0ULL) && (entry_parent_format(source) == KREP_PARENT_ZARR));
+    // A zarr store's files and a parquet file come back from their shard alone. A store of one image and a parquet
+    // file of one leaf thus go into a shard too
+    const unsigned int format = entry_parent_format(source);
+    const int sharded = (images >= 2ULL) || (tiled != 0) ||
+                        ((images != 0ULL) && ((format == KREP_PARENT_ZARR) || (format == KREP_PARENT_PARQUET)));
     const int named = (args->out != EMBED_NULL) ? arto_suffixed(crystal, EMBED_SIZEOF(crystal), args->out, "")
                                                 : arto_suffixed(crystal, EMBED_SIZEOF(crystal), stem,
                                                                 sharded ? ENTRY_SHARD_SUFFIX : ENTRY_CRYSTAL_SUFFIX);
@@ -462,12 +960,69 @@ static int arto_compress(const ArtoArgs *args)
     }
     mmgr_line_ch(&line, '\n');
     arto_say(0, &line);
+    // The crystal takes the source's modify time, and a file's mode too. A folder's mode is no file's. A store thus
+    // gives its time alone
+    arto_stamped(source, crystal, platform_folder_is(source) == 0);
+    // A source goes only where the bridge wrote it again byte for byte. A member or a channel is a part of it
+    const char *const kept = (args->keep != 0)                 ? "-k keeps it"
+                             : (args->member != EMBED_NULL)    ? "-m names a part of it"
+                             : (args->channeled != 0)          ? "-n names a part of it"
+                             : (record.parent_members == 0ULL) ? "its format has no bridge"
+                                                               : EMBED_NULL;
+    const char *const why = (kept == EMBED_NULL) ? arto_source_removed(source, crystal) : EMBED_NULL;
+    // A source that the rules above keep stays with no word but under -v. One that should go and stays has a word
+    if ((why != EMBED_NULL) || (args->verbose != 0))
+    {
+        char said[ARTO_LINE_BYTES];
+        VerbaLinea told = mmgr_line_over(said, EMBED_SIZEOF(said));
+        mmgr_line_put(&told, "arto: ");
+        mmgr_line_put(&told, source);
+        mmgr_line_put(&told, ((kept == EMBED_NULL) && (why == EMBED_NULL)) ? ": removed" : ": kept, since ");
+        mmgr_line_put(&told, (kept != EMBED_NULL) ? kept : ((why != EMBED_NULL) ? why : ""));
+        mmgr_line_ch(&told, '\n');
+        arto_say(1, &told);
+    }
     return 1;
 }
 
-static int arto_decompress(const ArtoArgs *args)
+// The crystal whose time and mode each file of its parent takes, and the folder that the files went under
+typedef struct
 {
-    const char *const crystal = args->argv[args->first_path];
+    const char *crystal;
+    const char *folder;
+} ArtoRestore;
+
+static int arto_file_restored(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+{
+    (void)bytes;
+    const ArtoRestore *const restore = (const ArtoRestore *)context;
+    char path[ENTRY_PATH_CAPACITY];
+    VerbaLinea line = mmgr_line_over(path, EMBED_SIZEOF(path));
+    mmgr_line_put(&line, restore->folder);
+    mmgr_line_ch(&line, '/');
+    (void)mmgr_line_put_n(&line, name, (embed_word)name_length);
+    const int formed = mmgr_line_ok(&line);
+    (void)mmgr_line_finish(&line);
+    // a path that does not fit names no file that the bridge wrote, and so it keeps its own time
+    if (formed)
+    {
+        arto_stamped(restore->crystal, path, 1);
+    }
+    return 1;
+}
+
+// Each file that the bridge wrote from `crystal` under `folder` takes the crystal's modify time and its mode, which the
+// crystal took from its source
+static void arto_parent_restored(const char *crystal, const char *folder)
+{
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    ArtoRestore restore = {crystal, folder};
+    (void)entry_parent_listed(crystal, arto_file_restored, &restore, &error);
+}
+
+static int arto_decompress(const ArtoArgs *args, const char *crystal)
+{
     char folder[ENTRY_PATH_CAPACITY];
     EngineError error;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
@@ -493,6 +1048,7 @@ static int arto_decompress(const ArtoArgs *args)
         mmgr_line_put(&told, folder);
         mmgr_line_put(&told, ": the parent written again from every crystal, checked against its CRC-32 and size\n");
         arto_say(0, &told);
+        arto_parent_restored(crystal, folder);
         return 1;
     }
     int loaded = 0;
@@ -519,7 +1075,23 @@ static int arto_decompress(const ArtoArgs *args)
     mmgr_line_put(&line, folder);
     mmgr_line_put(&line, ": the parent written again, each member checked against its CRC-32 and size\n");
     arto_say(0, &line);
+    arto_parent_restored(crystal, folder);
     return 1;
+}
+
+// The line of the table of -t for a crystal that failed its check. The line of the failure on the error stream says
+// more of it
+static int arto_test_failed(const char *crystal)
+{
+    if (s_arto_tsv != 0)
+    {
+        char text[ARTO_LINE_BYTES];
+        VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
+        mmgr_line_put(&line, crystal);
+        mmgr_line_put(&line, "\tfail\t\n");
+        arto_say(0, &line);
+    }
+    return 0;
 }
 
 // The crystal or shard at `crystal` checked against its seals. A shard's grid loads in batches under `lanes_most`
@@ -543,25 +1115,48 @@ static int arto_test(const char *crystal, unsigned long long lanes_most)
         if (entry_shard_filed(crystal, EMBED_NULL, EMBED_NULL, lanes_most, &record, &error) == 0)
         {
             arto_failed(crystal, "did not verify against its seals and its parent", &error);
-            return 0;
+            return arto_test_failed(crystal);
         }
         root = record.root;
     }
     else if (entry_crystal_loaded(crystal, &head, &volume, &root, &side, &record, &error) == 0)
     {
         arto_failed(crystal, "did not verify against its seal", &error);
-        return 0;
+        return arto_test_failed(crystal);
     }
     engine_side_release(&side);
     platform_cell_released(volume, platform_place_g_program_owner);
     char text[ARTO_LINE_BYTES];
     VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
     mmgr_line_put(&line, crystal);
-    mmgr_line_put(&line, ": every root of its seal verifies, root ");
+    mmgr_line_put(&line, (s_arto_tsv != 0) ? "\tpass\t" : ": every root of its seal verifies, root ");
     entry_signum_text(&line, &root);
     mmgr_line_ch(&line, '\n');
     arto_say(0, &line);
     return 1;
+}
+
+// The words of a crystal in a line of -l: its lanes on the four axes, its bytes, the bytes of the lanes, its root.
+// Under --tsv each is a column after a tab, after the kind of the part
+static void arto_crystal_said(VerbaLinea *line, const unsigned long long extent[4], unsigned long long bytes,
+                              const EngineSignum *root)
+{
+    if (s_arto_tsv != 0)
+    {
+        mmgr_line_put(line, "crystal");
+    }
+    for (unsigned int axis = 0u; axis < 4u; axis += 1u)
+    {
+        mmgr_line_put(line, (s_arto_tsv != 0) ? "\t" : ((axis != 0u) ? " x " : ""));
+        mmgr_line_decimal(line, extent[axis], 1u);
+    }
+    mmgr_line_put(line, (s_arto_tsv != 0) ? "\t" : " lanes, ");
+    mmgr_line_decimal(line, bytes, 1u);
+    mmgr_line_put(line, (s_arto_tsv != 0) ? "\t" : " bytes of ");
+    mmgr_line_decimal(line, entry_lanes(extent) * 2ULL, 1u);
+    mmgr_line_put(line, (s_arto_tsv != 0) ? "\t" : ", root ");
+    entry_signum_text(line, root);
+    mmgr_line_ch(line, '\n');
 }
 
 // a line for each part of the shard at `shard`: each crystal's lanes, bytes and root, then the construction set's bytes
@@ -587,9 +1182,9 @@ static int arto_shard_list(const char *shard)
         char text[ARTO_LINE_BYTES];
         VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
         mmgr_line_put(&line, shard);
-        mmgr_line_put(&line, " part ");
+        mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t" : " part ");
         mmgr_line_decimal(&line, part, 1u);
-        mmgr_line_put(&line, ": ");
+        mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t" : ": ");
         if (parts[part].kind == KSH_PART_CRYSTAL)
         {
             EngineStream head;
@@ -608,28 +1203,21 @@ static int arto_shard_list(const char *shard)
                 based = 1;
             }
             platform_cell_released(bytes, platform_place_g_program_owner);
-            for (unsigned int axis = 0u; ok && (axis < 4u); axis += 1u)
-            {
-                mmgr_line_decimal(&line, head.extent[axis], 1u);
-                mmgr_line_put(&line, (axis < 3u) ? " x " : "");
-            }
-            mmgr_line_put(&line, " lanes, ");
-            mmgr_line_decimal(&line, parts[part].count, 1u);
-            mmgr_line_put(&line, " bytes of ");
-            mmgr_line_decimal(&line, ok ? (entry_lanes(head.extent) * 2ULL) : 0ULL, 1u);
-            mmgr_line_put(&line, ", root ");
-            entry_signum_text(&line, &seal.roots[ENGINE_SEAL_SAMPLE]);
+            arto_crystal_said(&line, head.extent, parts[part].count, &seal.roots[ENGINE_SEAL_SAMPLE]);
             krep_crystal_release(&head);
             krep_seal_release(&seal);
         }
         else
         {
-            mmgr_line_put(&line, "the construction set, ");
+            mmgr_line_put(&line, (s_arto_tsv != 0) ? "construction\t\t\t\t\t" : "the construction set, ");
             mmgr_line_decimal(&line, parts[part].count, 1u);
-            mmgr_line_put(&line, " bytes");
+            mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t\t\n" : " bytes\n");
         }
-        mmgr_line_ch(&line, '\n');
-        arto_say(0, &line);
+        // a part that did not read gives no line, and the failure below names the shard
+        if (ok)
+        {
+            arto_say(0, &line);
+        }
     }
     platform_cell_released(parts, platform_place_g_program_owner);
     if (ok == 0)
@@ -659,19 +1247,8 @@ static int arto_list(const char *crystal)
     char text[ARTO_LINE_BYTES];
     VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
     mmgr_line_put(&line, crystal);
-    mmgr_line_put(&line, ": ");
-    for (unsigned int axis = 0u; axis < 4u; axis += 1u)
-    {
-        mmgr_line_decimal(&line, head.extent[axis], 1u);
-        mmgr_line_put(&line, (axis < 3u) ? " x " : "");
-    }
-    mmgr_line_put(&line, " lanes, ");
-    mmgr_line_decimal(&line, bytes, 1u);
-    mmgr_line_put(&line, " bytes of ");
-    mmgr_line_decimal(&line, entry_lanes(head.extent) * 2ULL, 1u);
-    mmgr_line_put(&line, ", root ");
-    entry_signum_text(&line, &root);
-    mmgr_line_ch(&line, '\n');
+    mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t\t" : ": ");
+    arto_crystal_said(&line, head.extent, bytes, &root);
     arto_say(0, &line);
     return 1;
 }
@@ -735,17 +1312,6 @@ typedef struct
 } ArtoMountCtx;
 
 static ArtoMountCtx s_mount;
-
-// the name of the crystal's path after its last folder
-static const char *arto_base(const char *path)
-{
-    const char *base = path;
-    for (const char *at = path; *at != '\0'; at += 1)
-    {
-        base = (*at == '/') ? (at + 1) : base;
-    }
-    return base;
-}
 
 // `path` under the cache into `out`: the cache, a slash, then the path. 0 where it does not fit
 static int arto_cached(const ArtoMountCtx *ctx, const char *path, char *out, embed_word capacity)
@@ -1144,13 +1710,151 @@ static void arto_interrupted(int number)
     entry_stop_ask();
 }
 
+// The counts of a run of paths, which the line at its end gives
+typedef struct
+{
+    const ArtoArgs *args;
+    unsigned long long paths;
+    unsigned long long failed;
+} ArtoRun;
+
+// One path of the run, through the call of its mode. Under -v the time of the path follows on the error stream
+static void arto_path_run(ArtoRun *run, const char *path)
+{
+    const ArtoArgs *const args = run->args;
+    if (entry_stop_asked() != 0)
+    {
+        return;
+    }
+    const unsigned long long begun = platform_clock_ns();
+    const unsigned long long lanes_most = args->memory / ENTRY_TILE_LANE_BYTES;
+    const int ok = (args->mode == ARTO_COMPRESS)     ? arto_compress(args, path)
+                   : (args->mode == ARTO_DECOMPRESS) ? arto_decompress(args, path)
+                   : (args->mode == ARTO_TEST)       ? arto_test(path, lanes_most)
+                                                     : arto_list(path);
+    run->paths += 1ULL;
+    run->failed += (ok == 0) ? 1ULL : 0ULL;
+    if (args->verbose != 0)
+    {
+        char text[ARTO_LINE_BYTES];
+        VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
+        mmgr_line_put(&line, "arto: ");
+        mmgr_line_put(&line, path);
+        mmgr_line_put(&line, ": ");
+        mmgr_line_decimal(&line, (platform_clock_ns() - begun) / 1000000ULL, 1u);
+        mmgr_line_put(&line, " ms\n");
+        arto_say(1, &line);
+    }
+}
+
+// A path that the walk of -r hears. A compress takes each file that arto reads, and each store as one source with no
+// walk into it. It takes no file of a crystal. The other modes take each crystal and each shard
+static int arto_run_heard(ArtoWalk *walk, unsigned int event)
+{
+    ArtoRun *const run = (ArtoRun *)walk->context;
+    const int compress = run->args->mode == ARTO_COMPRESS;
+    if (event == ARTO_WALK_LEFT)
+    {
+        return 1;
+    }
+    if (event == ARTO_WALK_FOLDER)
+    {
+        const int store = compress && (entry_parent_format(walk->path) != 0u);
+        if (store)
+        {
+            arto_path_run(run, walk->path);
+        }
+        return (store == 0) && (entry_stop_asked() == 0);
+    }
+    const int taken = compress
+                          ? ((arto_crystal_file(walk->path) == 0) && (entry_parent_format(walk->path) != 0u))
+                          : (arto_ends(walk->path, ENTRY_CRYSTAL_SUFFIX) || arto_ends(walk->path, ENTRY_SHARD_SUFFIX));
+    if (taken)
+    {
+        arto_path_run(run, walk->path);
+    }
+    return 1;
+}
+
+// Each path of the words through its mode. Under -r a folder that is no store of a compress is a walk. A run of many
+// paths, or one under -v, ends with the line of its counts on the error stream. 1 where every path passed
+static int arto_paths_run(const ArtoArgs *args)
+{
+    ArtoRun run = {args, 0ULL, 0ULL};
+    int walks_failed = 0;
+    if (args->tsv != 0)
+    {
+        arto_text(0, (args->mode == ARTO_TEST) ? "path\tresult\troot\n"
+                                               : "path\tpart\tkind\tt\tz\ty\tx\tbytes\traw_bytes\troot\n");
+    }
+    for (int at = args->first_path; (at < args->argc) && (entry_stop_asked() == 0); at += 1)
+    {
+        const char *const path = args->argv[at];
+        const int walked = (args->recursive != 0) && platform_folder_is(path) &&
+                           ((args->mode != ARTO_COMPRESS) || (entry_parent_format(path) == 0u));
+        if (walked == 0)
+        {
+            arto_path_run(&run, path);
+            continue;
+        }
+        // the walk holds a path's bytes, and so it takes a cell of the temporary tier for the walk of one folder
+        ArtoWalk *const walk = (ArtoWalk *)platform_cell_cleared(
+            1u, EMBED_SIZEOF(ArtoWalk), platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+        if ((walk == EMBED_NULL) || (arto_walked(walk, path, arto_run_heard, &run) == 0))
+        {
+            EngineError none;
+            EMBED_CALL(memor.set, MemoriaCfg, .dst = &none, .bytes = EMBED_SIZEOF(none), .val = 0);
+            arto_failed(path, "a folder under it did not list, or a path did not fit", &none);
+            walks_failed = 1;
+        }
+        platform_cell_released(walk, platform_place_g_program_owner);
+    }
+    if ((run.paths > 1ULL) || (args->recursive != 0) || (args->verbose != 0))
+    {
+        char text[ARTO_LINE_BYTES];
+        VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
+        mmgr_line_put(&line, "arto: ");
+        mmgr_line_decimal(&line, run.paths, 1u);
+        mmgr_line_put(&line, (run.paths == 1ULL) ? " path, " : " paths, ");
+        mmgr_line_decimal(&line, run.paths - run.failed, 1u);
+        mmgr_line_put(&line, " passed, ");
+        mmgr_line_decimal(&line, run.failed, 1u);
+        mmgr_line_put(&line, " failed\n");
+        arto_say(1, &line);
+    }
+    return (run.failed == 0ULL) && (walks_failed == 0);
+}
+
 int program_main(int argc, char **argv)
 {
     ArtoArgs args;
     if (arto_parsed(argc, argv, &args) == 0)
     {
-        arto_usage();
+        arto_usage(1);
         return 2;
+    }
+    if (args.mode == ARTO_HELP)
+    {
+        arto_usage(0);
+        return 0;
+    }
+    if (args.mode == ARTO_VERSION)
+    {
+        arto_text(0, "arto " ARTO_REVISION "\n");
+        return 0;
+    }
+    s_arto_quiet = args.quiet;
+    s_arto_tsv = args.tsv;
+    // The limit of the threads comes before the first thread starts. The runs of items read the processors of the
+    // environment first, and so it takes the limit too
+    if (args.threads != 0u)
+    {
+        platform_processors_limited(args.threads);
+        char count[24];
+        VerbaLinea line = mmgr_line_over(count, EMBED_SIZEOF(count));
+        mmgr_line_decimal(&line, args.threads, 1u);
+        (void)mmgr_line_finish(&line);
+        (void)platform_environment_set("TESSERA_RUN_PROCESSORS", count);
     }
     const unsigned long long begun = platform_clock_ns();
     // a mount serves until its system unmounts it, and its interrupt stays with the system
@@ -1164,15 +1868,7 @@ int program_main(int argc, char **argv)
     args.memory = (args.memory != 0ULL) ? args.memory : s_pool_bytes;
     int failed = 0;
     krep_disk_sealing(args.sealed);
-    if (args.mode == ARTO_COMPRESS)
-    {
-        failed = arto_compress(&args) ? 0 : 1;
-    }
-    else if (args.mode == ARTO_DECOMPRESS)
-    {
-        failed = arto_decompress(&args) ? 0 : 1;
-    }
-    else if (args.mode == ARTO_MOUNT)
+    if (args.mode == ARTO_MOUNT)
     {
         failed = arto_mount(&args) ? 0 : 1;
     }
@@ -1185,12 +1881,7 @@ int program_main(int argc, char **argv)
     }
     else
     {
-        for (int at = args.first_path; at < argc; at += 1)
-        {
-            const int ok = (args.mode == ARTO_TEST) ? arto_test(argv[at], args.memory / ENTRY_TILE_LANE_BYTES)
-                                                    : arto_list(argv[at]);
-            failed |= (ok == 0) ? 1 : 0;
-        }
+        failed = arto_paths_run(&args) ? 0 : 1;
     }
     if (args.phases != 0)
     {

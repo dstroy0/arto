@@ -247,6 +247,33 @@ static int entry_source_describe(const char *path, const char *member, EntrySour
     }
 }
 
+// The voxels of a .stack into `out`, and its side where the caller gives one. The voxels are one run from the end of
+// the head to the end of the file. The rest of the file is its head
+static long long entry_stack_bytes(const EntrySource *source, unsigned char *out, unsigned long long capacity,
+                                   EngineSideBytes *side, EngineError *error)
+{
+    if (!stack_read_uncached(source->path, capacity / 2ULL, (unsigned short *)out))
+    {
+        return -1LL;
+    }
+    if (side == EMBED_NULL)
+    {
+        return (long long)capacity;
+    }
+    const SpliceSource splice = {entry_ingest_tools(),
+                                 source->path,
+                                 (unsigned long long)STACK_VOXELS_AT + capacity,
+                                 (unsigned long long)STACK_VOXELS_AT,
+                                 capacity,
+                                 EMBED_NULL,
+                                 0ULL,
+                                 0ULL,
+                                 0u,
+                                 0u,
+                                 &source->extent};
+    return splice_side_taken(&splice, side, error) ? (long long)capacity : -1LL;
+}
+
 static long long entry_source_bytes(const EntrySource *source, unsigned char *out, unsigned long long capacity,
                                     EngineSideBytes *side, EngineError *error)
 {
@@ -294,7 +321,7 @@ static long long entry_source_bytes(const EntrySource *source, unsigned char *ou
     case ENTRY_SOURCE_FITS:
         return fits_read(&read);
     case ENTRY_SOURCE_STACK:
-        return stack_read_uncached(source->path, capacity / 2ULL, (unsigned short *)out) ? (long long)capacity : -1LL;
+        return entry_stack_bytes(source, out, capacity, side, error);
     default:
         return -1LL;
     }
@@ -740,12 +767,22 @@ int entry_parent_lanes(const unsigned char *elements, unsigned long long count, 
     return 1;
 }
 
+// 1 where the parent's samples lie in one run of its file, and splice.c writes it again
+static int entry_parent_spliced(const EngineParent *parent)
+{
+    return (parent->format == KREP_PARENT_NPY) || (parent->format == KREP_PARENT_NRRD) ||
+           (parent->format == KREP_PARENT_NIFTI) || (parent->format == KREP_PARENT_STACK);
+}
+
 // 1 where the crystal's parent has a bridge that writes it again. A TIFF file has one only where its read filled the
-// side bytes. Its chunks then hold uncompressed or lossless JPEG samples, which give the chunks back
+// side bytes. Its chunks then hold uncompressed or lossless JPEG samples, which give the chunks back. A spliced file
+// has one only where its read filled the side bytes too
 int entry_parent_bridged(const EngineParent *parent, const EngineSideBytes *side)
 {
     return (parent->format == KREP_PARENT_DICOM) || (parent->format == KREP_PARENT_FITS) ||
-           ((parent->format == KREP_PARENT_TIFF) && (side->leaves != 0ULL));
+           (((parent->format == KREP_PARENT_TIFF) || (parent->format == KREP_PARENT_HDF5) ||
+             entry_parent_spliced(parent)) &&
+            (side->leaves != 0ULL));
 }
 
 // Each member of the parent written again from its elements and the side bytes of its construction set. Where `each`
@@ -785,6 +822,10 @@ int entry_parent_members(const EngineParent *parent, const EngineSideBytes *side
                                       ? fits_member_write(side, leaf, slice, slice_bytes, member, largest, error)
                                   : (parent->format == KREP_PARENT_TIFF)
                                       ? tiff_member_write(side, leaf, slice, slice_bytes, member, largest, error)
+                                  : (parent->format == KREP_PARENT_HDF5)
+                                      ? hdf5_member_write(side, leaf, slice, slice_bytes, member, largest, error)
+                                  : entry_parent_spliced(parent)
+                                      ? splice_member_write(side, leaf, slice, slice_bytes, member, largest, error)
                                       : dicom_member_write(side, leaf, slice, slice_bytes, member, largest, error);
         ok = (written >= 0LL) &&
              ENGINE_CHECK(((unsigned long long)written == side->member_bytes[leaf]) &&

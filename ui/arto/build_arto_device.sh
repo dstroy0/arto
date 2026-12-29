@@ -71,7 +71,7 @@ source "$BASE_INCLUDES/base/exact_types/exact_types.sh"
 # the folders whose C arto links, as build_arto.sh names them
 PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack formats/cfg_json formats/zarr codecs/zstd
           codecs/inflate codecs/deflate codecs/lz4 codecs/snappy codecs/blosc formats/tiff formats/hdf5 codecs/zip
-          formats/dicom codecs/ljpeg formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
+          formats/dicom codecs/ljpeg formats/splice formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
           codecs/plio codecs/hcompress compute/instrument/noise_catalog)
 INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack" -I "$TOP")
 SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error}.c)

@@ -1,12 +1,14 @@
 # arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
-# entry_zarr_stores.py: zarr v2 stores that zarr-python 2 itself writes, for entry_zarr_check to put through arto.
+# entry_zarr_stores.py: zarr v2 and N5 stores that zarr-python 2 itself writes, for entry_zarr_check to put through
+# arto.
 #
 #     python3 -I entry_zarr_stores.py <folder>
 #
-# Each store is an OME-NGFF image in <folder>/<name>.zarr. The file stores.txt there names each with what arto must do
-# with it. The word bridge means that every file must come back byte for byte, and none that the store has no
-# bridge. The chunks come from the c-blosc that numcodecs carries, outside this tree.
+# Each zarr store is an OME-NGFF image in <folder>/<name>.zarr, and each N5 store is in <folder>/<name>.n5. The file
+# stores.txt there names the folder of each with what arto must do with it. The word bridge means that every file
+# must come back byte for byte, and none that the store has no bridge. The chunks come from the c-blosc that
+# numcodecs carries, outside this tree.
 import os
 import sys
 
@@ -90,9 +92,14 @@ stores.append(("ngff_01", "bridge"))
 # blosc of zstd, which the bridge does not code
 image("blosc_zstd", smooth((1, 2, 1, 64, 64), np.uint16), (1, 1, 1, 64, 64), blosc("zstd", 5, 1))
 stores.append(("blosc_zstd", "none"))
+# an N5 dataset of raw blocks in a group, whose blocks overhang the edge on each axis. Its axes attribute names x first
+n5_root = zarr.group(store=zarr.n5.N5Store(os.path.join(folder, "n5_raw.n5")), overwrite=True)
+n5_data = n5_root.create_dataset("s0", data=smooth((21, 70, 90), np.uint16), chunks=(8, 32, 40), compressor=None)
+n5_data.attrs["axes"] = ["x", "y", "z"]
+stores.append(("n5_raw.n5", "bridge"))
 
-with open(os.path.join(folder, "stores.txt"), "w") as listing:
+with open(os.path.join(folder, "stores.txt"), "w", newline="\n") as listing:
     for name, answer in stores:
-        listing.write("%s %s\n" % (name, answer))
+        listing.write("%s %s\n" % (name if name.endswith(".n5") else name + ".zarr", answer))
 print("  %d stores from zarr-python %s and c-blosc %s" % (len(stores), zarr.__version__,
                                                           numcodecs.blosc.VERSION_STRING))

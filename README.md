@@ -12,28 +12,35 @@ Keep the two files together. The crystal holds the samples, and the construction
 
 ## What it reads
 
-Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack` and FITS. An npy file does not name its axes, and `-a zyx` names them.
+Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack`, FITS and Parquet. An npy file does not name its axes, and `-a zyx` names them.
 
 **Not every format comes back as a file yet.** Every crystal keeps each sample. The call `-d` also writes the source file again, byte for byte, for these formats:
 
 | source | what comes back |
 | --- | --- |
 | FITS and DICOM | the file |
-| TIFF | the file, where arto can write each of its chunks again |
-| zarr | the store, where its chunks are raw, zstd, or blosc of lz4 |
+| TIFF | the file, where arto can write each of its chunks again: raw, Deflate, LZW, PackBits, or zstd at level 1 or 3 |
+| zarr | the store, where arto can write each of its chunks again: raw, zstd, zlib, gzip, or blosc of lz4 |
+| N5 | the store, where arto can write each of its blocks again: raw, zlib or gzip |
+| HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack` | the file, where arto can write each of its chunks again |
+| Parquet | the file, where arto can write each of its pages again |
 
-For any other source, `-d` stops with an error and writes no file. Do not delete such a source.
+For any other source, `-d` stops with an error and writes no file.
+
+A source goes once its crystal checks and the bridge writes it again byte for byte. A source with no bridge stays, and the flag `-k` keeps each source.
 
 ## Commands
 
 | call | what it does |
 | --- | --- |
-| `arto <source>` | compresses a file, or a folder that is one store |
-| `arto -d [-o <folder>] <in.kcr>` | writes the source again |
+| `arto <source>...` | compresses each file, or each folder that is one store |
+| `arto -d [-o <folder>] <in.kcr>...` | writes each source again, with its modify time and its mode |
 | `arto -t <in.kcr>...` | checks each crystal |
 | `arto -l <in.kcr>...` | lists the size and the root of each crystal |
 | `arto -F <folder> <in.kcr>...` | mounts the sources at the folder, read only, on Linux |
 | `arto -N <source>` | reports what the noise catalog can take out of the source, and writes no file |
+
+The flag `-r` walks each folder for the sources, or for the crystals under `-d`, `-t` and `-l`. The flag `-q` writes no line of a path that passes, and `--tsv` writes `-t` and `-l` as a table. A run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.
 
 The flag `-P size` is the default and keeps the fewest bytes. `-P encode` and `-P decode` favor speed. The flag `-M` gives the bytes of memory that arto works in. A FITS, TIFF or zarr image that does not fit goes into a shard, `.ksh`, in parts.
 

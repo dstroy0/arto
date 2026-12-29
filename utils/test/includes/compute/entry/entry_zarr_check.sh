@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
-# Puts the zarr v2 stores of entry_zarr_stores.py through arto: each into a shard, through -t, and back through -d.
+# Puts the zarr v2 and N5 stores of entry_zarr_stores.py through arto: each into a shard, through -t, and back
+# through -d.
 #
 #     utils/test/includes/compute/entry/entry_zarr_check.sh <arto> <python of zarr-python 2>
 #
@@ -30,11 +31,12 @@ say() {
         echo "  FAIL  $1: $3"
     fi
 }
-while read -r name answer; do
-    store="$OUT/stores/$name.zarr"
+while read -r folder answer; do
+    name="${folder%.*}"
+    store="$OUT/stores/$folder"
     shard="$OUT/shards/$name.ksh"
     back="$OUT/shards/$name.back"
-    "$ARTO" -o "$shard" "$store" > "$OUT/shards/$name.said" 2>&1
+    "$ARTO" -k -o "$shard" "$store" > "$OUT/shards/$name.said" 2>&1
     made=$?
     if [ "$answer" = bridge ]; then
         [ "$made" -eq 0 ] && [ -s "$shard" ] && say "$name" pass || say "$name" fail "arto wrote no shard"

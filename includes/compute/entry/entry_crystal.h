@@ -28,6 +28,7 @@
 #include "formats/npy/npy.h"
 #include "formats/nrrd/nrrd.h"
 #include "formats/parquet/parquet.h"
+#include "formats/splice/splice.h"
 #include "formats/stack/stack.h"
 #include "formats/tiff/tiff.h"
 #include "formats/zarr/zarr.h"

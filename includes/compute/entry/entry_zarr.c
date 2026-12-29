@@ -588,15 +588,21 @@ static int entry_zarr_axes(const char *axes, unsigned int rank, int *channel_axi
 
 // The answer is 1 where the shard's writer codes each chunk of the array again from its image (zarr_shard.c). The
 // array is then zarr v2 or v3, in C order, with no checksum and no inner shards. Its one codec, where it has one, is
-// zstd, or blosc of LZ4 streams. Its c axis, where it has one, gives a chunk one channel. A store with another array
-// goes as one array with no bridge
+// zstd, zlib, gzip, or blosc of LZ4 streams. An N5 dataset of raw, zlib or gzip blocks is one too. Its c axis, where it
+// has one, gives a chunk one channel. A store with another array goes as one array with no bridge
 static int entry_zarr_coded(const ZarrLayout *layout, const char *axes, int *channel_axis)
 {
     const ZarrChain *const chain = &layout->chain;
-    const int blosc = (chain->codec[0] == ENGINE_CODEC_BLOSC) && (chain->blosc_inner == ENGINE_CODEC_LZ4);
-    int ok = ((layout->format == ZARR_FORMAT_V3) || (layout->format == ZARR_FORMAT_V2)) && (layout->sharded == 0u) &&
-             (chain->crc32c == 0u) &&
-             ((chain->count == 0u) || ((chain->count == 1u) && ((chain->codec[0] == ENGINE_CODEC_ZSTD) || blosc))) &&
+    const EngineCodec codec = chain->codec[0];
+    const int blosc = (codec == ENGINE_CODEC_BLOSC) && (chain->blosc_inner == ENGINE_CODEC_LZ4);
+    const int deflated = (codec == ENGINE_CODEC_ZLIB) || (codec == ENGINE_CODEC_GZIP);
+    const int coder = (codec == ENGINE_CODEC_ZSTD) || deflated;
+    // An N5 dataset names no zstd level, and its blosc blocks come from a writer of its own. Its raw, zlib and gzip
+    // blocks come back
+    const int n5 = (layout->format == ZARR_FORMAT_N5) && ((chain->count == 0u) || deflated);
+    int ok = ((layout->format == ZARR_FORMAT_V3) || (layout->format == ZARR_FORMAT_V2) || n5) &&
+             (layout->sharded == 0u) && (chain->crc32c == 0u) &&
+             ((chain->count == 0u) || ((chain->count == 1u) && (coder || blosc))) &&
              entry_zarr_axes(axes, layout->extent.rank, channel_axis);
     for (unsigned int axis = 0u; ok && (axis < layout->extent.rank); axis += 1u)
     {
@@ -619,8 +625,12 @@ static void entry_zarr_array(EntryZarrWalk *walk)
                                                                       .cap = PLATFORM_TEXT_TO_TERMINATOR)
                                                          : 0u;
     const char *const axes = (walk->axes != EMBED_NULL) ? walk->axes : layout.extent.axes;
+    // a zlib or gzip array's first chunk shows whether zlib 1.3.1 wrote its chunks
+    const int deflated = (layout.chain.count == 1u) &&
+                         ((layout.chain.codec[0] == ENGINE_CODEC_ZLIB) || (layout.chain.codec[0] == ENGINE_CODEC_GZIP));
     const int coded = described && ((walk->axes == EMBED_NULL) || (stated == layout.extent.rank)) &&
-                      entry_zarr_coded(&layout, axes, &channel_axis);
+                      entry_zarr_coded(&layout, axes, &channel_axis) &&
+                      (!deflated || zarr_shard_deflate_tested(&layout, array_root));
     if (described && !coded)
     {
         EngineNote engine_note;
@@ -703,6 +713,22 @@ static void entry_zarr_node(EntryZarrWalk *walk)
         walk->ok = walk->ok && platform_folder_listed(folder, entry_zarr_child, walk);
         return;
     }
+    // An N5 node is a folder with an attributes.json. A dataset's names its dimensions, and a group's does not (N5,
+    // "Groups and datasets")
+    if (placed && entry_joined(path, EMBED_SIZEOF(path), folder, "attributes.json") && entry_json_load(path, &json))
+    {
+        const int dataset = (entry_json_at(&json, 0u, "dimensions") != 0u);
+        entry_json_release(&json);
+        if (dataset)
+        {
+            entry_zarr_array(walk);
+        }
+        else
+        {
+            walk->ok = walk->ok && platform_folder_listed(folder, entry_zarr_child, walk);
+        }
+        return;
+    }
     if (!placed || !entry_joined(path, EMBED_SIZEOF(path), folder, "zarr.json") || !entry_json_load(path, &json))
     {
         walk->ok = walk->ok && placed;
@@ -726,14 +752,16 @@ static void entry_zarr_node(EntryZarrWalk *walk)
 // the order of two arrays by the bytes of their paths, each as an unsigned value
 static int entry_zarr_array_order(const void *left, const void *right)
 {
-    const unsigned char *one = (const unsigned char *)((const ZarrShardArray *)left)->path;
-    const unsigned char *other = (const unsigned char *)((const ZarrShardArray *)right)->path;
-    while ((*one != 0u) && (*one == *other))
-    {
-        one += 1;
-        other += 1;
-    }
-    return (int)*one - (int)*other;
+    const char *const one = ((const ZarrShardArray *)left)->path;
+    const char *const other = ((const ZarrShardArray *)right)->path;
+    const embed_word one_length =
+        EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = one, .cap = PLATFORM_TEXT_TO_TERMINATOR);
+    const embed_word other_length =
+        EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = other, .cap = PLATFORM_TEXT_TO_TERMINATOR);
+    // the shorter path's terminator, 0, comes before each byte of the longer one, and so it takes part in the compare
+    const embed_word shorter = (one_length < other_length) ? one_length : other_length;
+    const embed_iword order = EMBED_CALL(memor.cmp, MemoriaCfg, .src = one, .other = other, .bytes = shorter + 1u);
+    return (order < 0) ? -1 : ((order > 0) ? 1 : 0);
 }
 
 // The arrays put in the order of their paths' bytes, and each array's first image counted again in that order. The
