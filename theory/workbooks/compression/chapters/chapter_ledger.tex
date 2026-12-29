@@ -7792,3 +7792,28 @@ arto on zarr v2 stores of numcodecs 0.16.5 & 18 stores & 18 & 0 \\
 The 1,800 chunks are 360 each of lz4, lz4hc, blosclz, zstd and zlib. They come from 10 inputs at Blosc's levels 1, 5 and 9, each shuffle, two block sizes and one or four threads. Each lz4, zstd and zlib record takes the size that c-blosc's own walk gives: 4 bytes for each stream's size, and 4 more for each coded stream. The 18 stores of numcodecs 0.16.5 take zstd and zlib at Blosc's levels 1, 5 and 9 under each shuffle. Each comes back file for file, and its construction set holds the records, 476 bytes for the store of zstd at level 9.
 
 The zarr reader of arto now takes Blosc of zstd, zlib and blosclz into the bridge. An array in F order still has no bridge, and \texttt{-\allowbreak{}d} refuses it. Blosc of snappy has no record yet. Status: measured.
+
+\section{\texorpdfstring{An N5 dataset of Blosc blocks comes back byte for byte (R8)}{An N5 dataset of Blosc blocks comes back byte for byte (R8)}}
+
+The N5 store of zarr-python 2.18.7 writes a block in \texttt{N5Chunk\allowbreak{}Wrapper.\allowbreak{}encode} (zarr/n5.py). The block is a header of mode 0, the count of axes and the extent of each axis, all big-endian. The compressor's code of the block's elements follows it, with the elements in big-endian order. For an N5 compression of type blosc, the compressor is numcodecs' Blosc with the \texttt{cname}, \texttt{clevel}, \texttt{shuffle} and \texttt{blocksize} that the compression names (\texttt{compressor\_\allowbreak{}config\_\allowbreak{}to\_\allowbreak{}zarr}). Each Blosc block is thus a Blosc1 chunk after the header.
+
+The writer of the shard took the header off a zlib or gzip block, but gave \texttt{blosc\_\allowbreak{}parse} the whole block. The parse now starts after the header. The reader of arto takes the \texttt{cname} and \texttt{clevel} of an N5 blosc compression. It takes them as it takes those of a zarr v2 compressor. arto then takes an N5 dataset of Blosc blocks into the bridge.
+
+Three stores check it. Each holds 21 by 70 by 90 \texttt{uint16} elements in blocks of 8 by 32 by 40. A block at the end of each axis thus holds less than a whole block. The blocks are Blosc of lz4, zstd and zlib, at level 5 with the byte shuffle.
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4816\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1728\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1728\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1728\linewidth-2\tabcolsep\relax}}
+\toprule
+check & stores & checks & failed \\
+\midrule
+\endhead
+\texttt{entry\_\allowbreak{}zarr\_\allowbreak{}check}, zarr-python 2.18.7 and c-blosc 1.21.6 & 23 & 90 & 0 \\
+the same, with the whole block given to \texttt{blosc\_\allowbreak{}parse} & 23 & 90 & 12 \\
+the same, with the parse after the header, once more after the run above & 23 & 90 & 10 \\
+the same, seven more runs & 23 & 90 & 0 \\
+\bottomrule
+\end{longtable}
+}
+
+The 12 failures are four for each N5 Blosc store: arto writes no shard for it. The run of 10 failures came after a rebuild, and its log is not kept. Seven runs after it give 0, two of them after a rebuild. No run shows its cause. Status: measured.

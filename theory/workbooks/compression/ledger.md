@@ -5599,3 +5599,30 @@ and its construction set holds the records, 476 bytes for the store of zstd at l
 
 The zarr reader of arto now takes Blosc of zstd, zlib and blosclz into the bridge. An array in F order still has no
 bridge, and `-d` refuses it. Blosc of snappy has no record yet. Status: measured.
+
+## An N5 dataset of Blosc blocks comes back byte for byte (R8)
+
+The N5 store of zarr-python 2.18.7 writes a block in `N5ChunkWrapper.encode` (zarr/n5.py). The block is a header of
+mode 0, the count of axes and the extent of each axis, all big-endian. The compressor's code of the block's elements
+follows it, with the elements in big-endian order. For an N5 compression of type blosc, the compressor is numcodecs'
+Blosc with the `cname`, `clevel`, `shuffle` and `blocksize` that the compression names
+(`compressor_config_to_zarr`). Each Blosc block is thus a Blosc1 chunk after the header.
+
+The writer of the shard took the header off a zlib or gzip block, but gave `blosc_parse` the whole block. The parse
+now starts after the header. The reader of arto takes the `cname` and `clevel` of an N5 blosc compression. It
+takes them as it takes those of a zarr v2 compressor. arto then takes an N5 dataset of Blosc blocks into the bridge.
+
+Three stores check it. Each holds 21 by 70 by 90 `uint16` elements in blocks of 8 by 32 by 40. A block at the end
+of each axis thus holds less than a whole block. The blocks are Blosc of lz4, zstd and zlib, at level 5
+with the byte shuffle.
+
+| check | stores | checks | failed |
+|---|---:|---:|---:|
+| `entry_zarr_check`, zarr-python 2.18.7 and c-blosc 1.21.6 | 23 | 90 | 0 |
+| the same, with the whole block given to `blosc_parse` | 23 | 90 | 12 |
+| the same, with the parse after the header, once more after the run above | 23 | 90 | 10 |
+| the same, seven more runs | 23 | 90 | 0 |
+
+The 12 failures are four for each N5 Blosc store: arto writes no shard for it. The run of 10 failures came after a
+rebuild, and its log is not kept. Seven runs after it give 0, two of them after a rebuild. No run shows its cause.
+Status: measured.

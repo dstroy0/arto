@@ -6,6 +6,39 @@
 #include "entry_crystal.h"
 #include "memoria_operor/memoria_operor.h"
 
+// The codec of the streams of a Blosc codec's `configuration`, and the acceleration of its LZ4 streams, into `chain`. A
+// zarr v2 compressor and an N5 compression of blosc both name them by `cname` and `clevel`
+static void entry_zarr_blosc_settings(const EntryJson *json, unsigned int configuration, ZarrChain *chain)
+{
+    char inner[16] = "";
+    (void)entry_json_text(json, entry_json_at(json, configuration, "cname"), inner, EMBED_SIZEOF(inner));
+    // lz4hc writes the LZ4 block format, as lz4 does, and blosc names both one codec in a chunk's flags
+    const int lz4 = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                               .other = "lz4", .ci = EMBED_FALSE) ||
+                    EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                               .other = "lz4hc", .ci = EMBED_FALSE);
+    const int zstd = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                                .other = "zstd", .ci = EMBED_FALSE);
+    const int zlib = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                                .other = "zlib", .ci = EMBED_FALSE);
+    const int blosclz = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                                   .other = "blosclz", .ci = EMBED_FALSE);
+    // blosc_parse records each of these streams. A snappy stream has no record yet
+    chain->blosc_inner = lz4       ? ENGINE_CODEC_LZ4
+                         : zstd    ? ENGINE_CODEC_ZSTD
+                         : zlib    ? ENGINE_CODEC_ZLIB
+                         : blosclz ? ENGINE_CODEC_BLOSCLZ
+                                   : ENGINE_CODEC_RAW;
+    // Blosc codes lz4 by LZ4's fast compressor (blosc.c, get_accel). Its acceleration is 10 less the level. lz4hc has
+    // a compressor of its own, and its streams keep their sequences
+    unsigned long long level = 0ULL;
+    const unsigned int level_token = entry_json_at(json, configuration, "clevel");
+    const int leveled = (level_token != 0u) && cfg_json_unsigned(json->text, &json->tokens[level_token], &level);
+    const int fast = (inner[3] == '\0') && lz4 && leveled && (level <= 9ULL);
+    // Explicit cast takes an acceleration from 1 to 10
+    chain->blosc_acceleration = fast ? (unsigned int)(10ULL - level) : 0u;
+}
+
 // The level and checksum flag of a zstd codec's `configuration` into `chain`. A level may be below 0, and the JSON
 // number then starts with a minus sign. An absent setting takes libzstd's default. The answer is 1, or 0 for a
 // setting of another kind
@@ -339,33 +372,10 @@ static int entry_zarr_v2(const EntryJson *json, ZarrLayout *layout)
         }
         layout->chain.codec[0] = codec;
         layout->chain.count = 1u;
-        char inner[16] = "";
-        (void)entry_json_text(json, entry_json_at(json, compressor, "cname"), inner, EMBED_SIZEOF(inner));
-        // lz4hc writes the LZ4 block format, as lz4 does, and blosc names both one codec in a chunk's flags
-        const int lz4 = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
-                                   .other = "lz4", .ci = EMBED_FALSE) ||
-                        EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
-                                   .other = "lz4hc", .ci = EMBED_FALSE);
-        const int zstd = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
-                                    .other = "zstd", .ci = EMBED_FALSE);
-        const int zlib = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
-                                    .other = "zlib", .ci = EMBED_FALSE);
-        const int blosclz = EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = inner, .cap = PLATFORM_TEXT_TO_TERMINATOR,
-                                       .other = "blosclz", .ci = EMBED_FALSE);
-        // blosc_parse records each of these streams. A snappy stream has no record yet
-        layout->chain.blosc_inner = (codec != ENGINE_CODEC_BLOSC) ? ENGINE_CODEC_RAW
-                                    : lz4                         ? ENGINE_CODEC_LZ4
-                                    : zstd                        ? ENGINE_CODEC_ZSTD
-                                    : zlib                        ? ENGINE_CODEC_ZLIB
-                                    : blosclz                     ? ENGINE_CODEC_BLOSCLZ
-                                                                  : ENGINE_CODEC_RAW;
-        // Blosc codes lz4 by LZ4's fast compressor (blosc.c, get_accel). Its acceleration is 10 less the level.
-        // lz4hc has a compressor of its own, and its streams keep their sequences
-        unsigned long long level = 0ULL;
-        const unsigned int level_token = entry_json_at(json, compressor, "clevel");
-        const int leveled = (level_token != 0u) && cfg_json_unsigned(json->text, &json->tokens[level_token], &level);
-        const int fast = (inner[3] == '\0') && lz4 && leveled && (level <= 9ULL);
-        layout->chain.blosc_acceleration = fast ? (unsigned int)(10ULL - level) : 0u;
+        if (codec == ENGINE_CODEC_BLOSC)
+        {
+            entry_zarr_blosc_settings(json, compressor, &layout->chain);
+        }
         if ((codec == ENGINE_CODEC_ZSTD) && !entry_zarr_zstd_recipe(json, compressor, &layout->chain))
         {
             return 0;
@@ -442,6 +452,10 @@ static int entry_n5(const EntryJson *json, ZarrLayout *layout)
     {
         layout->chain.codec[0] = (codec_name[0] == 'b') ? ENGINE_CODEC_BLOSC : ENGINE_CODEC_ZSTD;
         layout->chain.count = 1u;
+        if (layout->chain.codec[0] == ENGINE_CODEC_BLOSC)
+        {
+            entry_zarr_blosc_settings(json, compression, &layout->chain);
+        }
     }
     else if (!EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = codec_name, .cap = PLATFORM_TEXT_TO_TERMINATOR,
                          .other = "raw", .ci = EMBED_FALSE))
@@ -600,9 +614,9 @@ static int entry_zarr_axes(const char *axes, unsigned int rank, int *channel_axi
 
 // The answer is 1 where the shard's writer codes each chunk of the array again from its image (zarr_shard.c). The
 // array is then zarr v2 or v3, in C order, with no checksum and no inner shards. Its one codec, where it has one, is
-// zstd, zlib, gzip, or blosc of LZ4, zstd, zlib or blosclz streams. An N5 dataset of raw, zlib or gzip blocks is one
-// too. Its c axis, where it has one, gives a chunk one channel. A store with another array goes as one array with no
-// bridge
+// zstd, zlib, gzip, or blosc of LZ4, zstd, zlib or blosclz streams. An N5 dataset of raw, zlib, gzip or such blosc
+// blocks is one too. Its c axis, where it has one, gives a chunk one channel. A store with another array goes as one
+// array with no bridge
 static int entry_zarr_coded(const ZarrLayout *layout, const char *axes, int *channel_axis)
 {
     const ZarrChain *const chain = &layout->chain;
@@ -610,9 +624,9 @@ static int entry_zarr_coded(const ZarrLayout *layout, const char *axes, int *cha
     const int blosc = (codec == ENGINE_CODEC_BLOSC) && (chain->blosc_inner != ENGINE_CODEC_RAW);
     const int deflated = (codec == ENGINE_CODEC_ZLIB) || (codec == ENGINE_CODEC_GZIP);
     const int coder = (codec == ENGINE_CODEC_ZSTD) || deflated;
-    // An N5 dataset names no zstd level, and its blosc blocks come from a writer of its own. Its raw, zlib and gzip
-    // blocks come back
-    const int n5 = (layout->format == ZARR_FORMAT_N5) && ((chain->count == 0u) || deflated);
+    // An N5 dataset names no zstd level. Its raw, zlib, gzip and blosc blocks come back: a blosc block is a Blosc1
+    // chunk of the block's big-endian elements after its header
+    const int n5 = (layout->format == ZARR_FORMAT_N5) && ((chain->count == 0u) || deflated || blosc);
     int ok = ((layout->format == ZARR_FORMAT_V3) || (layout->format == ZARR_FORMAT_V2) || n5) &&
              (layout->sharded == 0u) && (chain->crc32c == 0u) &&
              ((chain->count == 0u) || ((chain->count == 1u) && (coder || blosc))) &&

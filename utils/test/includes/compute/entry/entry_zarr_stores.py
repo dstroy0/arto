@@ -107,6 +107,14 @@ n5_root = zarr.group(store=zarr.n5.N5Store(os.path.join(folder, "n5_raw.n5")), o
 n5_data = n5_root.create_dataset("s0", data=smooth((21, 70, 90), np.uint16), chunks=(8, 32, 40), compressor=None)
 n5_data.attrs["axes"] = ["x", "y", "z"]
 stores.append(("n5_raw.n5", "bridge"))
+# N5 datasets of blosc blocks: a Blosc1 chunk of the big-endian elements of each block's box, after its header
+for cname in ("lz4", "zstd", "zlib"):
+    name = "n5_blosc_%s.n5" % cname
+    n5_root = zarr.group(store=zarr.n5.N5Store(os.path.join(folder, name)), overwrite=True)
+    n5_data = n5_root.create_dataset("s0", data=smooth((21, 70, 90), np.uint16), chunks=(8, 32, 40),
+                                     compressor=blosc(cname, 5, 1))
+    n5_data.attrs["axes"] = ["x", "y", "z"]
+    stores.append((name, "bridge"))
 
 with open(os.path.join(folder, "stores.txt"), "w", newline="\n") as listing:
     for name, answer in stores:
