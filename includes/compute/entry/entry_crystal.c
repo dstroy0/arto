@@ -653,6 +653,31 @@ static int entry_tiff_grid(const char *source, const char *axes, unsigned long l
     return ENGINE_CHECK(cut, side, error, ENGINE_ERROR_RESOURCE);
 }
 
+// The channels of the TIFF array at `source`: the length of its c axis, or 1 where it has none. `axes`, where not
+// EMBED_NULL, is the axes word of -a, which names each axis as the read does. The read lays each sample's plane after
+// the plane before (tiff_extent). A c axis of more than one channel must thus lead. 1, or 0 with the error set
+static int entry_tiff_channels(const char *source, const char *axes, unsigned long long *channels, EngineError *error)
+{
+    *channels = 1ULL;
+    EngineArrayExtent extent;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &extent, .bytes = EMBED_SIZEOF(extent), .val = 0);
+    const EngineDescribeRequest describe = {source, EMBED_NULL, entry_ingest_tools(), &extent, error};
+    int ok = ENGINE_CHECK(tiff_describe(&describe) == 0L, source, error, ENGINE_ERROR_REQUEST);
+    const embed_word stated = (ok && (axes != EMBED_NULL)) ? EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = axes,
+                                                                        .cap = PLATFORM_TEXT_TO_TERMINATOR)
+                                                           : 0u;
+    const int named = (axes != EMBED_NULL) && (stated == extent.rank);
+    // the source read takes the first c axis alone (engine_source_read)
+    int found = 0;
+    for (unsigned int axis = 0u; ok && !found && (axis < extent.rank); axis += 1u)
+    {
+        found = (named ? axes[axis] : extent.axes[axis]) == 'c';
+        *channels = found ? extent.sizes[axis] : 1ULL;
+        ok = ENGINE_CHECK(!found || (axis == 0u) || (*channels == 1ULL), source, error, ENGINE_ERROR_REQUEST);
+    }
+    return ok;
+}
+
 // the names of a list that parquet_leaves gave, and the list, back to the pool
 static void entry_leaves_released(char **leaves)
 {
@@ -690,11 +715,14 @@ int entry_shard_images(const char *source, const char *axes, unsigned long long 
         entry_zarr_store_release(&store);
         return ok;
     }
-    // a TIFF holds one array, which a shard takes only as a grid
+    // A TIFF holds one array. A shard takes it as a grid, or as a crystal for each channel where each point of it holds
+    // more than one sample
     if (entry_parent_format(source) == KREP_PARENT_TIFF)
     {
-        const int ok = entry_tiff_grid(source, axes, lanes_most, EMBED_NULL, tiled, error);
-        *count = (*tiled != 0) ? 1ULL : 0ULL;
+        unsigned long long channels = 1ULL;
+        const int ok = entry_tiff_grid(source, axes, lanes_most, EMBED_NULL, tiled, error) &&
+                       ((*tiled != 0) || entry_tiff_channels(source, axes, &channels, error));
+        *count = (*tiled != 0) ? 1ULL : ((channels >= 2ULL) ? channels : 0ULL);
         return ok;
     }
     // a parquet file holds an image for each leaf of its schema, each whole
@@ -762,6 +790,18 @@ typedef struct
     char zarr_root[ENGINE_PATH_CAPACITY];
     // the ingest's cursor of the chunk it reads, which keeps the chunk's decode open from one tile to the next
     ZarrCursor *zarr_cursor;
+    // A TIFF parent with no grid has a crystal for each channel, whole. Its writer keeps the planes of the channels in
+    // `tiff_planes`, in the order of the channels. At its end, it writes the file from them (tiff_member_write). The
+    // first crystal gives the parent and the count of channels. `tiff_sink` and its context then take the file
+    int tiff_whole;
+    unsigned char *tiff_planes;
+    unsigned long long tiff_plane_bytes;
+    unsigned long long tiff_channels;
+    unsigned long long tiff_put;
+    EngineParent tiff_parent;
+    const EngineSideBytes *tiff_side;
+    FitsShardSink tiff_sink;
+    void *tiff_context;
 } EntryShardWriter;
 
 // The crystal `stream` counted, after its put and its read. The first went against a base of all 0, and each later one
@@ -775,11 +815,27 @@ static void entry_base_taken(EntryShardWriter *writer, const EngineStream *strea
     writer->crystals += 1ULL;
 }
 
+// 1 where the construction set `side` of a TIFF parent holds a grid. A set with no leaf holds none
+static int entry_tiff_gridded(const EngineSideBytes *side)
+{
+    return (side->leaves == 1ULL) && ((side->pixel_stored[0] & TIFF_STORED_GRID) != 0ULL);
+}
+
 static int entry_writer_begun(EntryShardWriter *writer, unsigned int parent, const EngineSideBytes *side,
                               FitsShardSink sink, void *context, EngineError *error)
 {
     EMBED_CALL(memor.set, MemoriaCfg, .dst = writer, .bytes = EMBED_SIZEOF(*writer), .val = 0);
     writer->parent = parent;
+    // The ingest of a TIFF parent with no grid begins the writer before the read of its first channel. That read then
+    // fills `side`, which the writer reads at its end
+    if ((parent == KREP_PARENT_TIFF) && !entry_tiff_gridded(side))
+    {
+        writer->tiff_whole = 1;
+        writer->tiff_side = side;
+        writer->tiff_sink = sink;
+        writer->tiff_context = context;
+        return 1;
+    }
     if (parent == KREP_PARENT_TIFF)
     {
         return tiff_shard_begun(&writer->tiff, side, sink, context, entry_ingest_tools()->each, error) == 0L;
@@ -792,14 +848,15 @@ static int entry_writer_begun(EntryShardWriter *writer, unsigned int parent, con
            (fits_shard_begun(&writer->fits, side, EMBED_NULL, 0ULL, sink, context, error) == 0L);
 }
 
-// 1 where `leaf` of the parent is a grid. A TIFF parent's one leaf always is, and a parquet parent's leaf never is
+// 1 where `leaf` of the parent is a grid. A TIFF parent's one leaf is one where its writer has a grid, and a parquet
+// parent's leaf never is
 static int entry_writer_gridded(const EntryShardWriter *writer, const EngineSideBytes *side, unsigned long long leaf)
 {
     if (writer->parent == KREP_PARENT_PARQUET)
     {
         return 0;
     }
-    return (writer->parent == KREP_PARENT_TIFF) || (fits_leaf_grid(side, leaf) != 0ULL);
+    return (writer->parent == KREP_PARENT_TIFF) ? !writer->tiff_whole : (fits_leaf_grid(side, leaf) != 0ULL);
 }
 
 // the crystals of `leaf` of a parent of the format `parent`: a whole image's one, or a grid's tiles less its constant
@@ -926,11 +983,66 @@ static int entry_writer_tile_read(const EntryShardWriter *writer, unsigned long 
                                                                        writer->fits.tile + ahead, out, error) == 0L);
 }
 
+// The next channel's elements, `count` bytes, put in the planes of a TIFF writer with no grid. The first channel takes
+// the cell of all the planes. 1, or 0 with the error set
+static int entry_tiff_plane_put(EntryShardWriter *writer, const unsigned char *elements, unsigned long long count,
+                                EngineError *error)
+{
+    if ((writer->tiff_planes == EMBED_NULL) && (count != 0ULL) && (writer->tiff_channels != 0ULL))
+    {
+        writer->tiff_plane_bytes = count;
+        // The ingest and the load begin and end the writer within their calls. The cell outlasts this call, and so it
+        // is on the persistent tier
+        writer->tiff_planes = (unsigned char *)platform_cell_taken(
+            (embed_word)(count * writer->tiff_channels) + 1u, platform_place_g_program_owner, PLATFORM_TIER_PERSISTENT);
+    }
+    const int ok =
+        ENGINE_CHECK(writer->tiff_planes != EMBED_NULL, &writer->tiff_planes, error, ENGINE_ERROR_RESOURCE) &&
+        ENGINE_CHECK((count == writer->tiff_plane_bytes) && (writer->tiff_put < writer->tiff_channels), writer, error,
+                     ENGINE_ERROR_LOGIC);
+    if (ok)
+    {
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = writer->tiff_planes + (writer->tiff_put * count), .src = elements,
+                   .bytes = (embed_word)count);
+        writer->tiff_put += 1ULL;
+    }
+    return ok;
+}
+
+// The file of a TIFF writer with no grid written to its sink, where the writer has one
+static int entry_tiff_filed(void *context, const char *name, unsigned long long name_length, const unsigned char *bytes,
+                            unsigned long long count)
+{
+    (void)name;
+    (void)name_length;
+    const EntryShardWriter *const writer = (const EntryShardWriter *)context;
+    return (writer->tiff_sink == EMBED_NULL) || writer->tiff_sink(writer->tiff_context, 0ULL, bytes, count);
+}
+
+// The file of a TIFF writer with no grid, written from the planes of all its channels. The file's bytes and CRC-32
+// must be those of the source (entry_parent_members). The file's bytes, or -1 with the error set
+static long long entry_tiff_planes_ended(EntryShardWriter *writer, EngineError *error)
+{
+    const unsigned long long element_bytes = KREP_PARENT_ELEMENT_BYTES(writer->tiff_parent.element);
+    const unsigned long long bytes = writer->tiff_plane_bytes * writer->tiff_channels;
+    const int ok = ENGINE_CHECK((writer->tiff_channels != 0ULL) && (writer->tiff_put == writer->tiff_channels) &&
+                                    (element_bytes != 0ULL) && ((bytes % element_bytes) == 0ULL),
+                                writer, error, ENGINE_ERROR_LOGIC) &&
+                   entry_parent_members(&writer->tiff_parent, writer->tiff_side, writer->tiff_planes,
+                                        bytes / element_bytes, entry_tiff_filed, writer, error);
+    return ok ? (long long)writer->tiff_side->member_bytes[0] : -1LL;
+}
+
 // The writer's next tile from its `elements`, or EMBED_NULL for a constant tile, and its next leaf where `tile` is 0. A
-// TIFF parent takes no leaf outside its grid
+// TIFF parent with a grid takes no leaf outside it, and one with no grid takes each channel as a leaf
 static int entry_writer_put(EntryShardWriter *writer, int tile, unsigned char *elements, unsigned long long count,
                             EngineError *error)
 {
+    if ((writer->parent == KREP_PARENT_TIFF) && writer->tiff_whole)
+    {
+        return ENGINE_CHECK(tile == 0, writer, error, ENGINE_ERROR_LOGIC) &&
+               entry_tiff_plane_put(writer, elements, count, error);
+    }
     if (writer->parent == KREP_PARENT_TIFF)
     {
         return ENGINE_CHECK(tile != 0, writer, error, ENGINE_ERROR_LOGIC) &&
@@ -954,6 +1066,13 @@ static int entry_writer_put(EntryShardWriter *writer, int tile, unsigned char *e
 // holds goes, ended or not. A FITS writer lets its grid's cell go before its end, and a TIFF writer after
 static long long entry_writer_ended(EntryShardWriter *writer, int ok, EngineError *error)
 {
+    if ((writer->parent == KREP_PARENT_TIFF) && writer->tiff_whole)
+    {
+        const long long whole = ok ? entry_tiff_planes_ended(writer, error) : -1LL;
+        platform_cell_released(writer->tiff_planes, platform_place_g_program_owner);
+        writer->tiff_planes = EMBED_NULL;
+        return whole;
+    }
     if (writer->parent == KREP_PARENT_TIFF)
     {
         const long long whole = ok ? tiff_shard_ended(&writer->tiff, error) : -1LL;
@@ -1090,11 +1209,24 @@ static int entry_shard_handed(const EngineStream *written, unsigned short *rebui
     // the elements end with this call: a cell of the temporary tier
     unsigned char *const elements = (unsigned char *)platform_cell_taken(
         (embed_word)element_bytes + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
-    // A zarr image is one channel of its array, and the writer places each chunk by its record. Its elements are thus
-    // those of the array with a c axis 1 long, as the parent's shape gives them for one channel
+    // A zarr image is one channel of its array, and the writer places each chunk by its record. A TIFF crystal is one
+    // channel too, and the writer puts it in its plane. The elements are thus those of the array with a c axis 1 long,
+    // as the parent's shape gives them for one channel
     EngineStream image = *written;
-    image.parent.channels = (written->parent.format == KREP_PARENT_ZARR) ? 1ULL : written->parent.channels;
+    const unsigned long long format = written->parent.format;
+    image.parent.channels =
+        ((format == KREP_PARENT_ZARR) || (format == KREP_PARENT_TIFF)) ? 1ULL : written->parent.channels;
+    // A TIFF writer with no grid takes the channels in their order, each of the count that the first gives
+    const int planar = (format == KREP_PARENT_TIFF) && writer->tiff_whole;
+    if (planar && (writer->tiff_put == 0ULL))
+    {
+        writer->tiff_channels = written->parent.channels;
+        writer->tiff_parent = written->parent;
+    }
     int ok = ENGINE_CHECK(elements != EMBED_NULL, &elements, error, ENGINE_ERROR_RESOURCE) &&
+             ENGINE_CHECK(!planar || (((unsigned long long)written->parent.channel == writer->tiff_put) &&
+                                      (written->parent.channels == writer->tiff_channels)),
+                          &written->parent, error, ENGINE_ERROR_LOGIC) &&
              entry_parent_elements(rebuilt, &image, elements, element_bytes, error);
     platform_cell_released(rebuilt, platform_place_g_program_owner);
     const unsigned long long back_begun = platform_clock_ns();
@@ -1105,10 +1237,12 @@ static int entry_shard_handed(const EngineStream *written, unsigned short *rebui
 }
 
 // The crystal of the image `member` names in the shard's parent at `channel`, read whole. Its elements go to the
-// parent's writer as the next leaf or image
+// parent's writer as the next leaf or image. Where `filled` is not EMBED_NULL, the read fills it with the parent's side
+// bytes. The call then seals the crystal against them, as `side`
 static int entry_shard_crystal(const EntryCrystalIngest *ingest, const char *member, unsigned int channel,
-                               const EngineSideBytes *side, EntryShardWriter *writer, unsigned long long *part_bytes,
-                               unsigned long long *part_crc, EngineSignum *root, unsigned long long *raw_bytes)
+                               const EngineSideBytes *side, EngineSideBytes *filled, EntryShardWriter *writer,
+                               unsigned long long *part_bytes, unsigned long long *part_crc, EngineSignum *root,
+                               unsigned long long *raw_bytes)
 {
     EngineError *const error = ingest->error;
     unsigned long long lane_offset = 0ULL;
@@ -1119,7 +1253,7 @@ static int entry_shard_crystal(const EntryCrystalIngest *ingest, const char *mem
     source.member = member;
     source.axes = ingest->axes;
     source.channel = channel;
-    source.side = EMBED_NULL;
+    source.side = filled;
     source.lane_offset = &lane_offset;
     source.parent = &parent;
     source.error = error;
@@ -1131,6 +1265,25 @@ static int entry_shard_crystal(const EntryCrystalIngest *ingest, const char *mem
                           ENGINE_ERROR_REQUEST) &&
              ENGINE_CHECK(parent.format == writer->parent, &parent, error, ENGINE_ERROR_REQUEST);
     entry_phase_timed(ENTRY_PHASE_READ, read_begun);
+    // The side bytes take the lane offset of the read, as those of a crystal alone do (entry_crystal_ingest). A read
+    // that fills no side bytes gives a parent with no bridge. A crystal holds one channel, and a shard of its channels
+    // must hold a construction set. Such a parent thus stays as it is
+    if (ok && (filled != EMBED_NULL))
+    {
+        filled->lane_offset = lane_offset;
+        if (filled->leaves == 0ULL)
+        {
+            EngineNote engine_note;
+            engine_note_begun(&engine_note);
+            mmgr_line_put(&engine_note.line, "  ");
+            mmgr_line_put(&engine_note.line, ingest->source);
+            mmgr_line_put(&engine_note.line, ": its chunks have no bridge, and its ");
+            mmgr_line_decimal(&engine_note.line, parent.channels, 1u);
+            mmgr_line_put(&engine_note.line, " channels need one to go into a shard\n");
+            engine_note_written(&engine_note);
+        }
+        ok = ENGINE_CHECK(filled->leaves != 0ULL, ingest->source, error, ENGINE_ERROR_REQUEST);
+    }
     if (!ok)
     {
         platform_cell_released(host_lanes, platform_place_g_program_owner);
@@ -2052,8 +2205,8 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
             }
             if (ok && (tiles == 0ULL))
             {
-                ok = entry_shard_crystal(ingest, member, (unsigned int)channel, &side, &writer, &part_bytes[crystal],
-                                         &part_crc[crystal], &roots[crystal], &raw_bytes);
+                ok = entry_shard_crystal(ingest, member, (unsigned int)channel, &side, EMBED_NULL, &writer,
+                                         &part_bytes[crystal], &part_crc[crystal], &roots[crystal], &raw_bytes);
                 crystal += 1ULL;
             }
             image += 1ULL;
@@ -2097,8 +2250,8 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     EngineError *const error = ingest->error;
     EngineSampleRecord *const record = ingest->record;
     record->placed = 1ULL;
-    // A TIFF parent is one array, which goes as a grid. A FITS parent holds an image unit for each leaf, and a parquet
-    // parent a leaf of its schema
+    // A TIFF parent is one array, which goes as a grid, or as a crystal for each channel. A FITS parent holds an image
+    // unit for each leaf, and a parquet parent a leaf of its schema
     const unsigned int parent = entry_parent_format(ingest->source);
     unsigned long long images_count = 0ULL;
     unsigned long long *places = EMBED_NULL;
@@ -2106,17 +2259,21 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     EngineSideBytes side;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
     int tiled = 0;
+    unsigned long long channels = 1ULL;
     const unsigned long long side_begun = platform_clock_ns();
     int ok = (parent == KREP_PARENT_TIFF)
                  ? (entry_tiff_grid(ingest->source, ingest->axes, ingest->lanes_most, &side, &tiled, error) &&
-                    ENGINE_CHECK(tiled != 0, ingest->source, error, ENGINE_ERROR_REQUEST))
+                    ((tiled != 0) || (entry_tiff_channels(ingest->source, ingest->axes, &channels, error) &&
+                                      ENGINE_CHECK(channels >= 2ULL, ingest->source, error, ENGINE_ERROR_REQUEST))))
              : (parent == KREP_PARENT_PARQUET) ? entry_parquet_shard_side(ingest, &leaves, &images_count, &side)
                                                : entry_fits_shard_side(ingest, &places, &images_count, &side);
     entry_phase_timed(ENTRY_PHASE_SIDE, side_begun);
-    images_count = (parent == KREP_PARENT_TIFF) ? 1ULL : images_count;
+    // A TIFF parent with no grid has no construction set yet. The read of its first channel fills it
+    const int planar = (parent == KREP_PARENT_TIFF) && (tiled == 0);
+    images_count = (parent == KREP_PARENT_TIFF) ? (planar ? channels : 1ULL) : images_count;
     record->source_read = ok ? 1ULL : 0ULL;
     // the side's pass found the constant tiles, and so the crystals are each image's one and each other tile's
-    unsigned long long count = 0ULL;
+    unsigned long long count = planar ? channels : 0ULL;
     for (unsigned long long leaf = 0ULL; ok && (leaf < side.leaves); leaf += 1ULL)
     {
         count += entry_leaf_crystals(parent, &side, leaf);
@@ -2161,7 +2318,10 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
         mmgr_line_decimal(&named, (places != EMBED_NULL) ? places[image] : 0ULL, 1u);
         ok = ok && ENGINE_CHECK(mmgr_line_ok(&named), decimal, error, ENGINE_ERROR_LOGIC);
         (void)mmgr_line_finish(&named);
-        const char *const member = (leaves != EMBED_NULL) ? leaves[image] : decimal;
+        // A TIFF channel is the whole file at the channel of its image. The first channel's read fills the side
+        const char *const member = planar ? EMBED_NULL : (leaves != EMBED_NULL) ? leaves[image] : decimal;
+        const unsigned int channel = planar ? (unsigned int)image : ingest->channel;
+        EngineSideBytes *const filled = (planar && (image == 0ULL)) ? &side : EMBED_NULL;
         // a grid on the device codes its tiles in batches, each with one launch for their large floors
         const int batched = grid && (entry_compression_slots() != EMBED_NULL);
         ok = ok && (!batched ||
@@ -2173,7 +2333,7 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
             ok = constant ? entry_writer_put(&writer, 1, EMBED_NULL, 0ULL, error)
                  : grid   ? entry_shard_tile(ingest, &side, &writer, &part_bytes[crystal], &part_crc[crystal],
                                              &roots[crystal], &raw_bytes)
-                          : entry_shard_crystal(ingest, member, ingest->channel, &side, &writer, &part_bytes[crystal],
+                          : entry_shard_crystal(ingest, member, channel, &side, filled, &writer, &part_bytes[crystal],
                                                 &part_crc[crystal], &roots[crystal], &raw_bytes);
             crystal += constant ? 0ULL : 1ULL;
         }
@@ -2557,11 +2717,13 @@ static int entry_shard_leaves(const char *shard, const KrepShardPart *parts, uns
 {
     unsigned long long part = 0ULL;
     int ok = 1;
+    // the one leaf of a TIFF parent with no grid has every crystal, one for each channel
+    const int planar = (writer->parent == KREP_PARENT_TIFF) && writer->tiff_whole;
     for (unsigned long long leaf = 0ULL; ok && (leaf < side->leaves); leaf += 1ULL)
     {
         const int grid = entry_writer_gridded(writer, side, leaf);
         ok = !grid || entry_writer_grid(writer, error);
-        const unsigned long long tiles = grid ? entry_writer_tiles(writer) : 1ULL;
+        const unsigned long long tiles = grid ? entry_writer_tiles(writer) : (planar ? crystals : 1ULL);
         if (ok && grid && (entry_compression_slots() != EMBED_NULL))
         {
             ok = entry_load_grid(shard, parts, crystals, side, writer, tiles, lanes_most, &part, roots, record, error);

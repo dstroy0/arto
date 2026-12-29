@@ -29,7 +29,7 @@ The flag `-r` walks each folder that is no store for the sources that arto reads
 
 The flag `-q` writes no line of a path that passes, and `-v` adds the time of each path. A run of many paths ends with a line of its counts on the error stream. The flag `--tsv` writes `-t` and `-l` as a table: a line of names, then a line of fields for each path. The flag `-T <threads>` runs the work on that many threads at most. A run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.
 
-Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack`, FITS and Parquet.
+Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack`, FITS and Parquet. A TIFF of more than one sample at each point, as a color file is, gives each sample a plane of a c axis.
 
 ## What the coder favors
 
@@ -53,7 +53,7 @@ A compress says which forms its crystals kept. The [compression workbook](https:
 
 The flag `-M` gives the memory that arto works in. The platform places a pool of that many bytes, and the pool refuses a take past it. Where `-M` names none, the pool is 8 GiB, and the program uses its pages only as it touches them.
 
-An image whose crystal does not fit `-M` goes into a shard, `.ksh`, as a grid of tiles. The shard holds a crystal for each tile and the construction set that they share. A tile that is one value throughout has no crystal. A FITS image of two or more images also goes into a shard.
+An image whose crystal does not fit `-M` goes into a shard, `.ksh`, as a grid of tiles. The shard holds a crystal for each tile and the construction set that they share. A tile that is one value throughout has no crystal. A FITS image of two or more images also goes into a shard. So does a TIFF of two or more channels, a crystal for each channel, where its parts have a bridge.
 
 A FITS image cuts into square tiles. A zarr image cuts into slabs along its first axis: the largest run of planes that fits the budget. A slab reads its zstd chunk as a stream, and so it does not hold the whole chunk. The [compression workbook](https://github.com/dstroy0/arto/tree/main/theory/workbooks/compression) gives the three tile shapes that the zarr tiles tried, and their sizes and times.
 
