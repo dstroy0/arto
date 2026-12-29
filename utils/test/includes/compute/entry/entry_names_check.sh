@@ -15,6 +15,8 @@ source "$TOP/utils/tools/toolchain_where.sh"
 source "$TOP/includes/build_sources.sh"
 failed=0
 for windows in 0 1; do
+    # A build of WSL and one of Windows share the folder. Each build removes both, so that the run takes its own
+    rm -f "$OUT/entry_names_check_$windows" "$OUT/entry_names_check_$windows.exe"
     cc -std=c11 "${FILE_DEFS_LTO_CC[@]}" "${PLATFORM_LINUX_WORDS[@]+"${PLATFORM_LINUX_WORDS[@]}"}" -O2 -Wall -Wextra \
         "${EXACT_TYPES_FLAGS[@]}" -DENGINE_NAMES_WINDOWS="$windows" -o "$OUT/entry_names_check_$windows" \
         "$HERE/entry_names_check.c" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" ||

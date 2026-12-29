@@ -410,7 +410,7 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
             mmgr_line_put(&engine_note.line, " axes are not all named t z y x and one c containing channel ");
             mmgr_line_decimal(&engine_note.line, request->channel, 1u);
             mmgr_line_put(&engine_note.line,
-                          "; name them in the .cfg's input axes and the channel in its input channel");
+                          "; -a or the .cfg's input axes names them, and -n or its input channel names the channel");
             mmgr_line_ch(&engine_note.line, '\n');
             engine_note_written(&engine_note);
         }

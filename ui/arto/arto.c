@@ -1718,6 +1718,24 @@ typedef struct
     unsigned long long failed;
 } ArtoRun;
 
+// The path of a crystal or a shard that is not there, for each mode that reads one. Its failure line names that
+// cause, and the table of -t gives it a line. 1 where the path is not there
+static int arto_crystal_missing(const ArtoArgs *args, const char *path)
+{
+    if ((args->mode == ARTO_COMPRESS) || entry_exists(path))
+    {
+        return 0;
+    }
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    arto_failed(path, "no such crystal or shard", &error);
+    if (args->mode == ARTO_TEST)
+    {
+        (void)arto_test_failed(path);
+    }
+    return 1;
+}
+
 // One path of the run, through the call of its mode. Under -v the time of the path follows on the error stream
 static void arto_path_run(ArtoRun *run, const char *path)
 {
@@ -1728,7 +1746,8 @@ static void arto_path_run(ArtoRun *run, const char *path)
     }
     const unsigned long long begun = platform_clock_ns();
     const unsigned long long lanes_most = args->memory / ENTRY_TILE_LANE_BYTES;
-    const int ok = (args->mode == ARTO_COMPRESS)     ? arto_compress(args, path)
+    const int ok = arto_crystal_missing(args, path)  ? 0
+                   : (args->mode == ARTO_COMPRESS)   ? arto_compress(args, path)
                    : (args->mode == ARTO_DECOMPRESS) ? arto_decompress(args, path)
                    : (args->mode == ARTO_TEST)       ? arto_test(path, lanes_most)
                                                      : arto_list(path);
