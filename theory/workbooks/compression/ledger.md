@@ -5712,3 +5712,77 @@ thus ten had none. The writer of libdeflate brings seven back: `gtiff_byte_DEFLA
 
 Seven zstd files have no bridge. `byte_zstd` and `gtiff_byte_ZSTD` in strips and in tiles compress, and `-d`
 refuses them. arto refuses `gtiff_rgbsmall_ZSTD` in four layouts, since its chunks have no bridge. Status: measured.
+
+## A writer of libzstd 1.4.5, and the zstd TIFFs of GDAL (R8)
+
+`zstd_libzstd_encode` takes release 1.4.5 as a sixth release, with the number 5. The source of 1.4.5 and that of
+1.5.2 differ in these rules, and in no other rule of the greedy, lazy and lazy2 searches:
+
+- The table of levels. At level 9, the table of the largest inputs gives a window of 21 bits, a chain of 19 and a hash
+  of 20. 1.5.2 gives 22, 20 and 21.
+- The lazy search. 1.4.5 has no rows, and its search takes the hash chain at each level.
+- The chain's floor. 1.4.5 stops at `matchIndex > lowLimit`, and 1.5.2 at `>=`. The window of 1.4.5 starts at index
+  1, and so the chain of 1.4.5 never reaches the window's first byte.
+- The sort of the Huffman tree. 1.4.5 puts each symbol in a bucket by the high bit of its count plus 1, with 32
+  buckets. Then an insertion sort orders each bucket. 1.5.2 sorts its buckets with a quick sort.
+- The low count of `FSE_normalizeCount`. 1.4.5 gives -1 to each rare symbol in each table. 1.5.2 gives -1 only in a
+  table of 2,048 sequences or more, and 1 in the table of the Huffman weights.
+- The sample of the literals. 1.4.5 codes every set of literals with a Huffman table. 1.5.2 first samples 4,096 bytes
+  at each end of 40,960 literals or more, where the block holds 20 literals or more for each sequence.
+
+The parse of the lazy search, the repeat offsets, the literals, the RLE block below 25 bytes and the last tables of
+states are the same. The window of 1.4.5 and of 1.5.2 shrinks to the input below 1 GiB. From 1.5.4 an input of 1
+GiB shrinks it too. The writer takes `<` for 1.4.5 and 1.5.2, and `<=` for 1.5.4 to 1.5.7. Of 1.4.5, the writer
+refuses the fast, dfast, btlazy2 and optimal strategies. Status: read from the source.
+
+`zstd_libzstd_vectors.py` asks the library for the strategy and the window of each level and size, through
+`ZSTD_getCParams`. A record of a strategy that the writer refuses holds no frame, and the writer must refuse it. Of
+the 2,352 records of 1.4.5, the writer keeps 692: 318 of a known size and 374 of an unknown size.
+
+| libzstd | checks | failed |
+|---|---:|---:|
+| 1.4.5 | 50 | 0 |
+| 1.5.2 | 50 | 0 |
+| 1.5.4 | 50 | 0 |
+| 1.5.5 | 50 | 0 |
+| 1.5.6 | 50 | 0 |
+| 1.5.7 | 50 | 0 |
+
+Status: measured.
+
+A copy of the vector script reads each release from 1.3.0 to 1.4.9 as 1.4.5. It holds the writer as 1.4.5 to the
+frames of each release. A cell counts the frames that differ.
+
+| libzstd | of a known size | of an unknown size |
+|---|---:|---:|
+| 1.3.3 | 256 | 292 |
+| 1.3.4 | 226 | 196 |
+| 1.3.5 to 1.3.7, each | 58 | 200 |
+| 1.3.8 to 1.4.3, each | 16 | 16 |
+| 1.4.4 | 0 | 0 |
+| 1.4.5 | 0 | 0 |
+| 1.4.7 to 1.4.9, each | 206 | 260 |
+
+The writer as 1.4.5 writes each frame of 1.4.4 and 1.4.5. In 1.3.8 to 1.4.3, the frames that differ are those of
+300,000 bytes of 0, at levels 5 to 12. There, each frame of those releases holds 14 or 16 bytes more. In 1.4.4 and
+1.4.5, a block after the first that holds one byte value and codes to less than 25 bytes goes out as an RLE block.
+The source of 1.4.4 holds that rule, `ZSTD_isRLE`, and the source of 1.4.0 does not.
+
+Releases 1.3.0 to 1.3.2 write other frames through `ZSTD_compress_generic` than through `ZSTD_compress` at level 4,
+and so the copy cannot hold the writer to them. Status: measured.
+
+The TIFF bridge and the Parquet shard try release 1.4.5 after the five releases of 1.5. `tiff_bridge_check` gives
+311 checks, `tiff_shard_check` 557, `tiff_samples_check` 74 and `tiff_subfile_check` 11. `zarr_shard_check` gives
+21, `parquet_shard_check` 86 and `entry_zarr_check` 90. No check fails.
+
+The corpus check of `independent/gdal` reads 383 TIFFs. arto compresses 213, and each of the 213 comes back byte for
+byte. The list of this run's results is `build/entry_corpus_check/gdal/_.runs/20261229T232540Z.tsv`.
+
+| result | files |
+|---|---:|
+| back byte for byte | 213 |
+| compressed, with no bridge | 0 |
+| not compressed | 170 |
+
+The seven zstd files of the entry above come back: `byte_zstd`, `gtiff_byte_ZSTD` in strips and in tiles, and
+`gtiff_rgbsmall_ZSTD` in four layouts. Status: measured.
