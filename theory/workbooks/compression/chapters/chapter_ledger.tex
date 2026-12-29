@@ -7849,3 +7849,53 @@ chunk & bytes & libdeflate at level 7 & libzstd at level 9 \\
 }
 
 libdeflate 1.0 to 1.8 at level 7 writes each Deflate chunk. libzstd 1.3.5 to 1.4.5 at level 9 writes each zstd chunk. The writers of arto follow zlib 1.3.1 and libzstd 1.5.2 to 1.5.7, and these chunks come from neither. A bridge for these files needs the compressor of libdeflate 1.0 to 1.8 and that of libzstd 1.3.5 to 1.4.5. Status: measured.
+
+\section{\texorpdfstring{A writer of libdeflate 1.0 to 1.8, and the Deflate TIFFs of GDAL (R8)}{A writer of libdeflate 1.0 to 1.8, and the Deflate TIFFs of GDAL (R8)}}
+
+\texttt{deflate\_\allowbreak{}libdeflate.\allowbreak{}c} writes a zlib stream or a raw stream as libdeflate 1.0 to 1.8 writes it, at a level from 1 to 12. It follows the compressor of libdeflate 1.8 step for step: \texttt{deflate\_\allowbreak{}compress.\allowbreak{}c}, \texttt{hc\_\allowbreak{}matchfinder.\allowbreak{}h}, \texttt{bt\_\allowbreak{}matchfinder.\allowbreak{}h} and \texttt{matchfinder\_\allowbreak{}common.\allowbreak{}h}.
+
+The sources of 1.0, 1.6, 1.7 and 1.8 give one rule that changes a stream. Releases 1.0 to 1.6 store an input below 16 bytes as one block. Releases 1.7 and 1.8 store an input below 56 less 4 times the level. The match finders of 1.6 and 1.8 differ in names and in sizes in bytes, and in no rule. Status: read from the source.
+
+\texttt{deflate\_\allowbreak{}libdeflate\_\allowbreak{}check} takes 70 inputs. They are each size from 0 to 60 bytes, a long run, random bytes past two windows, and text. Then come image rows under Predictor 2 and long runs of two bytes. Last come a repeat at the edge of a window, and a mix of 516,588 bytes whose blocks split. Each library codes each input at each level, as a zlib stream and as a raw stream.
+
+The builds of libdeflate hold no 1.4. A mutant run takes 1.6 and 1.8 alone.
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4225\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2134\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1820\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1820\linewidth-2\tabcolsep\relax}}
+\toprule
+run & libraries & checks & failed \\
+\midrule
+\endhead
+the writer, against 1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.7 and 1.8 & 8 & 160 & 0 \\
+the lazy parse's second search at a third of the depth in place of half & 2 & 160 & 8 \\
+17 bytes in place of 16 as the size of a stored input of 1.0 to 1.6 & 2 & 160 & 2 \\
+\texttt{>=} in place of \texttt{>} in the heap's choice of a child & 2 & 160 & 0 \\
+the writer, again after its last change & 8 & 160 & 0 \\
+\bottomrule
+\end{longtable}
+}
+
+Each key of the heap holds its symbol in its low 10 bits, and so no two keys are equal. The third mutant thus writes the same streams. A check also finds a recipe for each zlib stream through \texttt{deflate\_\allowbreak{}libdeflate\_\allowbreak{}found}. Status: measured.
+
+The TIFF bridge tries libdeflate after each setting of zlib. A Deflate chunk's part keeps the recipe in its four bytes. They hold the level, a memory level of 0, the release, and 0. zlib takes no memory level of 0. \texttt{tiff\_\allowbreak{}bridge\_\allowbreak{}check} gives 311 checks, \texttt{tiff\_\allowbreak{}shard\_\allowbreak{}check} 557, \texttt{tiff\_\allowbreak{}samples\_\allowbreak{}check} 74 and \texttt{tiff\_\allowbreak{}subfile\_\allowbreak{}check} 11, with 0 failed.
+
+The corpus check of \texttt{independent/\allowbreak{}gdal} reads 383 TIFFs. arto compresses 209, and 206 come back byte for byte. The list of this run's results is \texttt{build/\allowbreak{}entry\_\allowbreak{}corpus\_\allowbreak{}check/\allowbreak{}gdal/\allowbreak{}\_\allowbreak{}.\allowbreak{}runs/\allowbreak{}20261229T222348Z.\allowbreak{}tsv}.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.6433\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3567\linewidth-2\tabcolsep\relax}}
+\toprule
+result & files \\
+\midrule
+\endhead
+back byte for byte & 206 \\
+compressed, with no bridge & 3 \\
+not compressed & 174 \\
+\bottomrule
+\end{longtable}
+}
+
+The run of the entry above keeps the logs of each file in \texttt{build/\allowbreak{}entry\_\allowbreak{}corpus\_\allowbreak{}check/\allowbreak{}independent/\allowbreak{}\_\allowbreak{}.\allowbreak{}tif}. There, arto refused five more files, as their chunks had no bridge. The entry above names five files with no bridge, and thus ten had none. The writer of libdeflate brings seven back: \texttt{gtiff\_\allowbreak{}byte\_\allowbreak{}DEFLATE} in strips and in tiles, and \texttt{gtiff\_\allowbreak{}rgbsmall\_\allowbreak{}DEFLATE} in four layouts. The seventh is \texttt{geolocation\_\allowbreak{}arrays\_\allowbreak{}lon180\_\allowbreak{}lon360}. Status: measured.
+
+Seven zstd files have no bridge. \texttt{byte\_\allowbreak{}zstd} and \texttt{gtiff\_\allowbreak{}byte\_\allowbreak{}ZSTD} in strips and in tiles compress, and \texttt{-\allowbreak{}d} refuses them. arto refuses \texttt{gtiff\_\allowbreak{}rgbsmall\_\allowbreak{}ZSTD} in four layouts, since its chunks have no bridge. Status: measured.

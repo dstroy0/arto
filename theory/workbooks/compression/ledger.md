@@ -5661,3 +5661,54 @@ libdeflate 1.0 to 1.8 at level 7 writes each Deflate chunk. libzstd 1.3.5 to 1.4
 chunk. The writers of arto follow zlib 1.3.1 and libzstd 1.5.2 to 1.5.7, and these chunks come from neither. A
 bridge for these files needs the compressor of libdeflate 1.0 to 1.8 and that of libzstd 1.3.5 to 1.4.5. Status:
 measured.
+
+## A writer of libdeflate 1.0 to 1.8, and the Deflate TIFFs of GDAL (R8)
+
+`deflate_libdeflate.c` writes a zlib stream or a raw stream as libdeflate 1.0 to 1.8 writes it, at a level from 1
+to 12. It follows the compressor of libdeflate 1.8 step for step: `deflate_compress.c`, `hc_matchfinder.h`,
+`bt_matchfinder.h` and `matchfinder_common.h`.
+
+The sources of 1.0, 1.6, 1.7 and 1.8 give one rule that changes a stream. Releases 1.0 to 1.6 store an input
+below 16 bytes as one block. Releases 1.7 and 1.8 store an input below 56 less 4 times the level. The match finders
+of 1.6 and 1.8 differ in names and in sizes in bytes, and in no rule. Status: read from the source.
+
+`deflate_libdeflate_check` takes 70 inputs. They are each size from 0 to 60 bytes, a long run, random bytes past two
+windows, and text. Then come image rows under Predictor 2 and long runs of two bytes. Last come a repeat at the edge
+of a window, and a mix of 516,588 bytes whose blocks split. Each library codes each input at each level, as a zlib
+stream and as a raw stream.
+
+The builds of libdeflate hold no 1.4. A mutant run takes 1.6 and 1.8 alone.
+
+| run | libraries | checks | failed |
+|---|---:|---:|---:|
+| the writer, against 1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.7 and 1.8 | 8 | 160 | 0 |
+| the lazy parse's second search at a third of the depth in place of half | 2 | 160 | 8 |
+| 17 bytes in place of 16 as the size of a stored input of 1.0 to 1.6 | 2 | 160 | 2 |
+| `>=` in place of `>` in the heap's choice of a child | 2 | 160 | 0 |
+| the writer, again after its last change | 8 | 160 | 0 |
+
+Each key of the heap holds its symbol in its low 10 bits, and so no two keys are equal. The third mutant thus writes
+the same streams. A check also finds a recipe for each zlib stream through `deflate_libdeflate_found`. Status:
+measured.
+
+The TIFF bridge tries libdeflate after each setting of zlib. A Deflate chunk's part keeps the recipe in its four
+bytes. They hold the level, a memory level of 0, the release, and 0. zlib takes no memory level of 0.
+`tiff_bridge_check` gives 311 checks, `tiff_shard_check` 557, `tiff_samples_check` 74 and `tiff_subfile_check` 11,
+with 0 failed.
+
+The corpus check of `independent/gdal` reads 383 TIFFs. arto compresses 209, and 206 come back byte for byte. The
+list of this run's results is `build/entry_corpus_check/gdal/_.runs/20261229T222348Z.tsv`.
+
+| result | files |
+|---|---:|
+| back byte for byte | 206 |
+| compressed, with no bridge | 3 |
+| not compressed | 174 |
+
+The run of the entry above keeps the logs of each file in `build/entry_corpus_check/independent/_.tif`. There,
+arto refused five more files, as their chunks had no bridge. The entry above names five files with no bridge, and
+thus ten had none. The writer of libdeflate brings seven back: `gtiff_byte_DEFLATE` in strips and in tiles, and
+`gtiff_rgbsmall_DEFLATE` in four layouts. The seventh is `geolocation_arrays_lon180_lon360`. Status: measured.
+
+Seven zstd files have no bridge. `byte_zstd` and `gtiff_byte_ZSTD` in strips and in tiles compress, and `-d`
+refuses them. arto refuses `gtiff_rgbsmall_ZSTD` in four layouts, since its chunks have no bridge. Status: measured.

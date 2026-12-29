@@ -39,13 +39,13 @@ while read -r name member axes answer; do
     [ "$axes" = - ] || named+=(-a "$axes")
     crystal="$OUT/crystals/$label.kcr"
     back="$OUT/crystals/$label.back"
-    "$ARTO" -k "${named[@]}" -o "$crystal" "$source" > "$OUT/crystals/$label.said" 2>&1
+    "$ARTO" -k "${named[@]}" -o "$crystal" "$source" > "$OUT/crystals/$label.log" 2>&1
     made=$?
     [ "$made" -eq 0 ] && [ -s "$crystal" ] && say "$label" pass || say "$label" fail "arto wrote no crystal"
     "$ARTO" -t "$crystal" > /dev/null 2>&1 && say "$label" pass || say "$label" fail "-t refuses the crystal"
     if [ "$answer" = either ]; then
         # a file that has a bridge comes back byte for byte, and a file that has none comes back as no file
-        if "$ARTO" -d -o "$back" "$crystal" > "$OUT/crystals/$label.back.said" 2>&1; then
+        if "$ARTO" -d -o "$back" "$crystal" > "$OUT/crystals/$label.back.log" 2>&1; then
             cmp -s "$source" "$back/$name" && say "$label" pass ||
                 say "$label" fail "the file back differs from the source"
         else
@@ -53,7 +53,7 @@ while read -r name member axes answer; do
                 say "$label" fail "-d left files of a file with no bridge"
         fi
     elif [ "$answer" = bridge ]; then
-        "$ARTO" -d -o "$back" "$crystal" > "$OUT/crystals/$label.back.said" 2>&1 && say "$label" pass ||
+        "$ARTO" -d -o "$back" "$crystal" > "$OUT/crystals/$label.back.log" 2>&1 && say "$label" pass ||
             say "$label" fail "-d refuses the crystal"
         cmp -s "$source" "$back/$name" && say "$label" pass || say "$label" fail "the file back differs from the source"
     elif [ "$answer" = none ]; then

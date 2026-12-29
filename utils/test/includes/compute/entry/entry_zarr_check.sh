@@ -36,7 +36,7 @@ while read -r folder answer; do
     store="$OUT/stores/$folder"
     shard="$OUT/shards/$name.ksh"
     back="$OUT/shards/$name.back"
-    "$ARTO" -k -o "$shard" "$store" > "$OUT/shards/$name.said" 2>&1
+    "$ARTO" -k -o "$shard" "$store" > "$OUT/shards/$name.log" 2>&1
     made=$?
     if [ "$answer" = bridge ]; then
         [ "$made" -eq 0 ] && [ -s "$shard" ] && say "$name" pass || say "$name" fail "arto wrote no shard"
