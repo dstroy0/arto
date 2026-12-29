@@ -5488,3 +5488,85 @@ construction set together.
 
 The planar layout writes fewer bytes, and the reader of an RGB TIFF takes it. The interleaved layout is smaller only
 where a file is small.
+
+## libzstd's frames at every level, from 1.5.2 to 1.5.7 (R8)
+
+`zstd_libzstd_encode` follows the code of five releases of libzstd, each built from its tag: 1.5.2, 1.5.4, 1.5.5,
+1.5.6 and 1.5.7. No tag 1.5.3 exists. The writer takes each level from -7 to 22 and each strategy, from fast to
+btultra2.
+
+`zstd_libzstd_check` holds the writer to the frames of each release. Its 25 inputs run from no bytes to 2 MiB, with
+text, image rows, runs and random bytes. Each input takes each level from -1 to 22, with and without a checksum. A
+frame comes as `ZSTD_compress` writes it, and as a stream of unknown size, as libtiff writes it. The four Linux builds
+run through `ctypes`, and 1.5.7 through `compression.zstd` of Python 3.14.
+
+| libzstd | frames | checks | failed |
+|---|---:|---:|---:|
+| 1.5.2 | 2,352 | 50 | 0 |
+| 1.5.4 | 2,352 | 50 | 0 |
+| 1.5.5 | 2,352 | 50 | 0 |
+| 1.5.6 | 2,352 | 50 | 0 |
+| 1.5.7 | 2,352 | 50 | 0 |
+
+Every frame comes back byte for byte, and the writer refuses no frame of a known size. It refuses two paths of
+libzstd. A stream of unknown size past its window and one block starts its buffer again. The first parse of btultra2
+within one block of 3.5 GiB moves the indexes on. Status: measured.
+
+## The long distance matches of libzstd (R8)
+
+The code of each release fixes when libzstd adds long distance matches, and with what settings:
+
+- `ZSTD_resolveEnableLdm` (`zstd_compress.c`) turns them on where the strategy is btopt or above and the window takes
+  27 bits. The rule is the same in each release from 1.5.2 to 1.5.7.
+- In `clevels.h`, level 22 of the table of the largest inputs is the only row with a window of 27 bits. The window of
+  an input of a known size shrinks to the input, and below 27 bits at 64 MiB or less. The matches thus come at level
+  22 on a stream of unknown size, or on an input past 64 MiB.
+- `ZSTD_ldm_adjustParameters` (`zstd_ldm.c`) of 1.5.2 to 1.5.6 takes a key of 64 bytes. Its hash takes the window's
+  bits less 7, and 6 at least. The rate takes the rest of the window's bits, and a bucket takes 3 bits.
+- The same call of 1.5.7 takes a rate of 7 less a third of the strategy. The hash takes the window's bits less the
+  rate, from 6 to 30. The key is 64 bytes, and 32 from btultra up. The bucket takes the strategy's bits, from 4 to 8.
+- In each release, the bucket takes no more bits than the hash.
+
+A run coded the 24 level-22 streams of the check's inputs twice in each release. The second pass turned the matches
+off, with `ZSTD_c_enableLongDistanceMatching` at 2. In each release, 7 of the 24 frames differ, and the writer gives all
+7 byte for byte.
+
+A second run took 70 MiB of the share's FITS files at level 22 with libzstd 1.5.7. The frame takes 29,104,040 bytes
+with the matches and 29,140,071 without. The writer gives the frame byte for byte, whole and in pieces through its
+stream. The check's pool of 512 MiB cannot hold the tables of level 22 on this input. The run took a copy of the check
+with a pool of 6 GiB. Status: measured.
+
+## The zstd and zlib streams of Blosc (R8)
+
+The source is c-blosc 1.21.7.dev, as numcodecs 0.16.5 carries it, with its zstd 1.5.6, zlib 1.3.1 and lz4 1.10.0. In
+`blosc/blosc.c`:
+
+- `blosc_c` codes each stream of a block into room of the stream's own bytes, `neblock`. Near the end of the output
+  the room is less.
+- `zstd_wrap_compress` calls `ZSTD_compress` at level `clevel * 2 - 1` below 9, and at `ZSTD_maxCLevel()`, 22, at 9.
+  Blosc's levels 1 to 9 thus give zstd's levels 1, 3, 5, 7, 9, 11, 13, 15 and 22.
+- `zlib_wrap_compress` calls `compress2` at Blosc's level, 1 to 9.
+- A code of 0 bytes, which an error or no room gives, or of exactly `neblock` bytes keeps the stream raw.
+- At level 0 Blosc copies the chunk whole, and the header's flag says so.
+
+A run checked these rules against chunks that this c-blosc writes. libblosc came from the source above, with its own
+libraries. The run coded each stream again with libzstd 1.5.6 from its tag and zlib 1.3.1 from the bundled source.
+Python 3.14 on Windows carries zlib-ng in place of zlib, and so the run did not take it. The inputs were two smooth
+fields of 2 and 4 bytes, random bytes, random bytes then zeros, and 2 MiB of each of four FITS files. Each took each
+level from 1 to 9 under no shuffle, the byte shuffle and the bit shuffle.
+
+| level | zstd streams coded | written again | zstd streams raw | zlib streams coded | written again | zlib streams raw |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 966 | 966 | 27 | 962 | 962 | 25 |
+| 2 | 489 | 489 | 12 | 477 | 477 | 12 |
+| 3 | 246 | 246 | 6 | 247 | 247 | 2 |
+| 4 | 126 | 126 | 3 | 130 | 130 | 2 |
+| 5 | 126 | 126 | 3 | 130 | 130 | 2 |
+| 6 | 69 | 69 | 0 | 130 | 130 | 2 |
+| 7 | 69 | 69 | 0 | 130 | 130 | 2 |
+| 8 | 69 | 69 | 0 | 130 | 130 | 2 |
+| 9 | 36 | 36 | 0 | 130 | 130 | 2 |
+
+Every coded stream comes back from its plain bytes by the call and the level above. Each raw stream's code takes at
+least its own bytes, or fails for no room. A record of a Blosc chunk of zstd or zlib thus needs the level alone, and
+the release of libzstd for zstd. Status: measured. `blosc_parse` does not yet record these streams.
