@@ -88,7 +88,7 @@ The same two passes on the other 24; the per-sample table is in [compression_tab
 
 ## The context coder kcr against outside codecs, on frame differences
 
-The coder is `includes/codecs/kcr`. It codes the coefficients of the tower in contexts of their coded neighbors and their parent. Or it predicts each sample from its coded neighbors and codes the residual. A frame takes the shorter of the two, and one byte says which. The samples are luma frames that a video decoder wrote. Thus the differences carry the block structure of that video codec, and they are no sensor's noise.
+The coder is `deps/base/includes/codecs/kcr`. It codes the coefficients of the tower in contexts of their coded neighbors and their parent. Or it predicts each sample from its coded neighbors and codes the residual. A frame takes the shorter of the two, and one byte says which. The samples are luma frames that a video decoder wrote. Thus the differences carry the block structure of that video codec, and they are no sensor's noise.
 
 Each set is 33 frames and their 32 differences, frame t + 1 less frame t. Each codec reads the same differences, offset by 2^b into b + 1 bits. Each codec ran on one thread of a Raspberry Pi 5, and no other job ran at the time. The decoder of each codec read each output back, and each matched its input byte for byte.
 
@@ -625,7 +625,7 @@ The open question is the predictor: a prediction from the frame before may take 
 
 ## FITS read and written back by the engine (R8)
 
-The engine reads FITS now (`includes/formats/fits`, FITS Standard 4.0), and its bridge writes each file back. The side bytes hold the file less its image, its other units whole. The program arto encodes each file and decodes it. Then `cmp` compares the decode with the file.
+The engine reads FITS now (`deps/base/includes/formats/fits`, FITS Standard 4.0), and its bridge writes each file back. The side bytes hold the file less its image, its other units whole. The program arto encodes each file and decodes it. Then `cmp` compares the decode with the file.
 
 | file | bytes | arto bytes | encode | decode | settles |
 |---|---|---|---|---|---|
@@ -640,7 +640,7 @@ All 21 files of the corpus come back byte for byte, the rows above among them. `
 
 ## Lossless JPEG decoded at the speed of libjpeg-turbo (R8)
 
-The decoder (`includes/codecs/ljpeg`) reads ITU-T T.81 process 14. The test stream comes from a GE DX image of GDCM's test data. It holds 1410 by 1480 samples of 14 bits. libjpeg-turbo 3.2.1 encoded it under predictor 1, and the stream holds 2,000,071 bytes. Each row times one decode in a loop of 20 on the Pi 5. Every version writes the same 4,173,600 bytes.
+The decoder (`deps/base/includes/codecs/ljpeg`) reads ITU-T T.81 process 14. The test stream comes from a GE DX image of GDCM's test data. It holds 1410 by 1480 samples of 14 bits. libjpeg-turbo 3.2.1 encoded it under predictor 1, and the stream holds 2,000,071 bytes. Each row times one decode in a loop of 20 on the Pi 5. Every version writes the same 4,173,600 bytes.
 
 | decoder | one decode |
 |---|---|
@@ -716,7 +716,7 @@ Where the crystal loses, as on the NICMOS floats, xz wins with a model of IEEE f
 
 The reader took an image unit alone. With every BITPIX read, the 110 FITS files of the corpus gave 70 the same and 40 refused. The refusals: 9 images in tiles, 19 tables, 3 random groups, 8 units of no data, and 1 file that is not FITS. The work below takes every legal unit. Only the file that is not FITS stays refused.
 
-A tile-compressed image (FITS Standard 4.0, Sect. 10.1) is a binary table, a row a tile, the tile's stream in the heap. Three coders now write the streams as cfitsio writes them: Rice at BYTEPIX 1, 2 and 4 with any BLOCKSIZE, PLIO, and H-compress at scale 0 (`includes/codecs/rice`, `plio`, `hcompress`). The read decodes each tile into the lattice, codes it again, and compares. A tile that comes back byte for byte is a hole in the side bytes, and the bridge codes it again from the lattice. A tile of raw words, NOCOMPRESS or the UNCOMPRESSED_DATA column, is a hole too.
+A tile-compressed image (FITS Standard 4.0, Sect. 10.1) is a binary table, a row a tile, the tile's stream in the heap. Three coders now write the streams as cfitsio writes them: Rice at BYTEPIX 1, 2 and 4 with any BLOCKSIZE, PLIO, and H-compress at scale 0 (`deps/base/includes/codecs/rice`, `plio`, `hcompress`). The read decodes each tile into the lattice, codes it again, and compares. A tile that comes back byte for byte is a hole in the side bytes, and the bridge codes it again from the lattice. A tile of raw words, NOCOMPRESS or the UNCOMPRESSED_DATA column, is a hole too.
 
 Every other tile stays in the side bytes whole. A gzip tile stays until deflate replays. A quantized H-compress tile stays because its pixels do not give its coefficients back.
 
@@ -1064,7 +1064,7 @@ The store's writer thus used a libzstd from 1.5.2 to 1.5.6, in one call a chunk.
 
 ## orior writes libzstd's level 3 frames again (R8)
 
-`zstd_libzstd_encode` in `includes/codecs/zstd` follows the level 3 path of libzstd 1.5.2 to 1.5.6 step for step. That path is the double-fast search, then the Huffman and FSE stages. Its recipe is the level and the checksum flag, and it writes a frame or stops at the first byte that differs from the original.
+`zstd_libzstd_encode` in `deps/base/includes/codecs/zstd` follows the level 3 path of libzstd 1.5.2 to 1.5.6 step for step. That path is the double-fast search, then the Huffman and FSE stages. Its recipe is the level and the checksum flag, and it writes a frame or stops at the first byte that differs from the original.
 
 `zstd_libzstd_check` runs 39 checks against each of the libzstd builds 1.5.2, 1.5.4, 1.5.5 and 1.5.6. Over 17 inputs, levels -1 to 5, with and without a checksum, libzstd chose the double-fast search for 90 frames. The port writes all 90 again byte for byte, and refuses the other 148 records, which take another search. The decoder of orior reads all 90 frames. The encoder of orior takes each of the 17 inputs back and forth.
 
@@ -2037,7 +2037,7 @@ After each move the recheck passed. The checks are ksg 2, ljpeg 67, dicom_write 
 
 ## The pyramid's rules become floors of the one tower (R8)
 
-The rules of an image pyramid lay in `codecs/pyramid`, a second level-from-level format beside the tower. They now lie in the tower as `includes/file_defs/kcr/tower_level.h`, and the tree has no `codecs/pyramid` now. The rule numbers in a crystal's basis word stay as they were. `tower_level_made` gives a rule's level from the level above at every size, as `pyramid_level_made` did, from the same tap functions.
+The rules of an image pyramid lay in `codecs/pyramid`, a second level-from-level format beside the tower. They now lie in the tower as `deps/base/includes/file_defs/kcr/tower_level.h`, and the tree has no `codecs/pyramid` now. The rule numbers in a crystal's basis word stay as they were. `tower_level_made` gives a rule's level from the level above at every size, as `pyramid_level_made` did, from the same tap functions.
 
 A floor of the tower can also carry a rule's level as its low band. The low of a pixel is its first tap on both axes, and every other sample is a high. A high takes away the low of the pixel that owns it. The low then adds the rule's sum of its taps' differences, rounded half up. The low's own weight in that sum is the whole only where every tap of weight belongs to that pixel alone. Only there does the low hold the rule's level, with a coefficient of 1, and only there does the floor invert.
 
