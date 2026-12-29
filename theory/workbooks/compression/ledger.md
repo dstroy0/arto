@@ -5626,3 +5626,38 @@ with the byte shuffle.
 The 12 failures are four for each N5 Blosc store: arto writes no shard for it. The run of 10 failures came after a
 rebuild, and its log is not kept. Seven runs after it give 0, two of them after a rebuild. No run shows its cause.
 Status: measured.
+
+## The writers of the Deflate and zstd TIFFs of GDAL (R8)
+
+The corpus check of the share's `independent/gdal` folder reads 383 TIFFs. arto compresses 204 of them, and 199 come
+back byte for byte. Five have no bridge: `byte_zstd`, and `gtiff_byte_DEFLATE` and `gtiff_byte_ZSTD`, each in strips
+and in tiles. Each holds the same 20 by 20 image of 8-bit samples, with no Predictor.
+
+libtiff 4.7.0 codes a Deflate strip or tile with libdeflate where it has libdeflate (`tif_zip.c`, `ZIPEncode`). The
+chunk must be whole, the subcodec must not be zlib, and the level must not be 0. A level of zlib gives a level of
+libdeflate: the default gives 7, a level from 6 to 9 gives one more, and any other level gives itself. One call of
+`libdeflate_zlib_compress` then codes the chunk. A zstd chunk goes through `ZSTD_initCStream`, `ZSTD_compressStream`
+and `ZSTD_endStream`, at level 9 where the file names no level (`tif_zstd.c`).
+
+Each chunk decodes, and each release of libdeflate and libzstd codes it again as libtiff calls them. The releases come
+from their tags on GitHub: libdeflate 1.0 to 1.26, and libzstd 1.3.0 to 1.5.7. The tag of libzstd 1.5.3 gives no
+archive. A cell names the releases that write the chunk byte for byte at the level of libtiff's default.
+
+| chunk | bytes | libdeflate at level 7 | libzstd at level 9 |
+|---|---:|---|---|
+| `gtiff_byte_DEFLATE`, strip 0 | 228 | 1.0 to 1.8 | |
+| `gtiff_byte_DEFLATE_tiled`, tile 0 | 149 | 1.0 to 1.8 | |
+| `gtiff_byte_DEFLATE_tiled`, tile 1 | 78 | 1.0 to 1.26 | |
+| `gtiff_byte_DEFLATE_tiled`, tile 2 | 71 | 1.0 to 1.8, 1.19 to 1.26 | |
+| `gtiff_byte_DEFLATE_tiled`, tile 3 | 32 | 1.0 to 1.26 | |
+| `byte_zstd`, strip 0 | 218 | | 1.3.0 to 1.4.5 |
+| `gtiff_byte_ZSTD`, strip 0 | 218 | | 1.3.0 to 1.4.5 |
+| `gtiff_byte_ZSTD_tiled`, tile 0 | 137 | | 1.3.0 to 1.4.5 |
+| `gtiff_byte_ZSTD_tiled`, tile 1 | 93 | | 1.3.5 to 1.4.9 |
+| `gtiff_byte_ZSTD_tiled`, tile 2 | 70 | | 1.3.0 to 1.4.5 |
+| `gtiff_byte_ZSTD_tiled`, tile 3 | 39 | | 1.3.0 to 1.5.0 |
+
+libdeflate 1.0 to 1.8 at level 7 writes each Deflate chunk. libzstd 1.3.5 to 1.4.5 at level 9 writes each zstd
+chunk. The writers of arto follow zlib 1.3.1 and libzstd 1.5.2 to 1.5.7, and these chunks come from neither. A
+bridge for these files needs the compressor of libdeflate 1.0 to 1.8 and that of libzstd 1.3.5 to 1.4.5. Status:
+measured.
