@@ -50,8 +50,9 @@ jobs:
             script: ui/arto/build_arto.sh
             bin_path: build/arto/arto.exe
             artifact_name: arto-windows-x86_64.exe
+          # CUDA 12.6 takes no GCC past version 13, and this system has GCC 13
           - target: linux-x86_64-cuda
-            os: ubuntu-latest
+            os: ubuntu-24.04
             script: ui/arto/build_arto_device.sh sm_86
             bin_path: build/arto_device/arto
             artifact_name: arto-linux-x86_64-cuda
