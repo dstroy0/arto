@@ -1817,6 +1817,39 @@ static int entry_fits_shard_side(const EntryCrystalIngest *ingest, unsigned long
     return ok;
 }
 
+// The construction set of a TIFF parent's shard. The array goes as a grid of tiles, or as a crystal for each channel
+// where it fits the budget. An array past the budget takes a grid only where its chunks have a bridge. Without one,
+// the ingest refuses it and names the reason. 1, or 0 with the error set
+static int entry_tiff_shard_side(const EntryCrystalIngest *ingest, EngineSideBytes *side, int *tiled,
+                                 unsigned long long *channels)
+{
+    EngineError *const error = ingest->error;
+    if (!entry_tiff_grid(ingest->source, ingest->axes, ingest->lanes_most, side, tiled, error))
+    {
+        return 0;
+    }
+    if (*tiled != 0)
+    {
+        return 1;
+    }
+    if (!entry_tiff_channels(ingest->source, ingest->axes, channels, error))
+    {
+        return 0;
+    }
+    // One channel comes here only where the count saw the array past the budget, and the scan then found no bridge
+    if (*channels < 2ULL)
+    {
+        EngineNote engine_note;
+        engine_note_begun(&engine_note);
+        mmgr_line_put(&engine_note.line, "  ");
+        mmgr_line_put(&engine_note.line, ingest->source);
+        mmgr_line_put(&engine_note.line,
+                      ": its chunks have no bridge, and an image past the budget needs one to go into a shard\n");
+        engine_note_written(&engine_note);
+    }
+    return ENGINE_CHECK(*channels >= 2ULL, ingest->source, error, ENGINE_ERROR_REQUEST);
+}
+
 // The construction set of a parquet parent's shard. `*leaves` takes the path of each leaf of its schema, each a
 // member. `*count` takes their count. parquet_leaves gives the list on the persistent tier, and the caller gives it back
 // through entry_leaves_released. 1, or 0 with the error set
@@ -2261,10 +2294,7 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     int tiled = 0;
     unsigned long long channels = 1ULL;
     const unsigned long long side_begun = platform_clock_ns();
-    int ok = (parent == KREP_PARENT_TIFF)
-                 ? (entry_tiff_grid(ingest->source, ingest->axes, ingest->lanes_most, &side, &tiled, error) &&
-                    ((tiled != 0) || (entry_tiff_channels(ingest->source, ingest->axes, &channels, error) &&
-                                      ENGINE_CHECK(channels >= 2ULL, ingest->source, error, ENGINE_ERROR_REQUEST))))
+    int ok = (parent == KREP_PARENT_TIFF)      ? entry_tiff_shard_side(ingest, &side, &tiled, &channels)
              : (parent == KREP_PARENT_PARQUET) ? entry_parquet_shard_side(ingest, &leaves, &images_count, &side)
                                                : entry_fits_shard_side(ingest, &places, &images_count, &side);
     entry_phase_timed(ENTRY_PHASE_SIDE, side_begun);

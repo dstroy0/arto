@@ -5867,3 +5867,31 @@ passes `-t`, and `-d` gives it back byte for byte. Status: measured.
 A float32 array of 3,000 by 3,000 under Deflate passes a pool of 50,327,272 bytes. Its scan finds no bridge, and so
 it takes no grid. The ingest then needs two channels or more, and refuses the file: "not compressed (error type 1,
 part 0, site 2267, status 0)". The source stays. Status: measured.
+
+## The reason of a TIFF past the budget with no bridge (R8)
+
+`entry_tiff_shard_side` gives the side of a TIFF shard. Where the array has no grid and one channel, the count saw it
+past the budget, and the scan then found no bridge. The ingest refuses the file, as before, and now writes the reason
+first. The source stays.
+
+Each of the two Deflate strips of the entry above now gives a line of its reason. The line reads: "its chunks have
+no bridge, and an image past the budget needs one to go into a shard". The four other large files
+come back byte for byte. `entry_tiff_check` gives 396 checks and `entry_zarr_check` 90, with 0 failed. Status:
+measured.
+
+## The streams of libdeflate 1.9 to 1.26 (R8)
+
+The check of the writer of libdeflate holds it to one release at a time. A copy of its vector script takes each
+release from 1.9 to 1.26 as 1.8. Of the 160 checks, 1.8 fails 0. Each release from 1.9 to 1.16 fails 112.
+
+`libdeflate_classes.py` puts the releases in groups by the zlib streams they write. Its inputs are zeros, random
+bytes, a ramp, a smooth series of 16 bits and text, at 8 sizes from 0 to 300,000 bytes. Two releases fall in one
+group at a level where each input gives the same stream from both.
+
+| levels | groups past 1.8 |
+|---|---|
+| 1 | 1.9 to 1.26 |
+| 2 to 9 | 1.9 to 1.18; 1.19 to 1.26 |
+| 10 to 12 | 1.9 to 1.15; 1.16; 1.17 and 1.18; 1.19 to 1.26 |
+
+At levels 7 to 9, the groups of 1.0 to 1.6 and of 1.7 and 1.8 write the same streams. Status: measured.
