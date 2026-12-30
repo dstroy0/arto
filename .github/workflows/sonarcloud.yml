@@ -59,7 +59,7 @@ jobs:
       # the job before the scan.
       - name: The coverage of the checks
         run: |
-          python -m pip install numpy==2.6.0 tifffile==2026.12.12 imagecodecs==2026.11.11 zarr==2.18.7 numcodecs==0.15.2 gcovr==8.9
+          python -m pip install numpy==2.6.0 tifffile==2026.12.12 imagecodecs==2026.11.11 zarr==2.18.7 numcodecs==0.15.2 h5py==3.16.0 astropy==8.0.3 pyarrow==27.0.0 gcovr==8.9
           bash utils/test/coverage.sh python
 
       # The gate reads the code that is newer than the previous version. A scan with no version never starts a new period.
