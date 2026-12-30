@@ -19,7 +19,7 @@ Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, 
 | source | what comes back |
 | --- | --- |
 | FITS and DICOM | the file |
-| TIFF | the file, where arto can write each of its chunks again: raw, Deflate of zlib 1.3.1 or of libdeflate 1.0 to 1.8 at a level from 1 to 12, LZW, PackBits, or zstd of libzstd 1.5.2, 1.5.4, 1.5.5, 1.5.6 or 1.5.7 at a level from -7 to 22, or of libzstd 1.4.5 at a level whose search is greedy, lazy or lazy2. A zstd chunk that libtiff writes comes back where it fits in the window of its level and one block more |
+| TIFF | the file, where arto can write each of its chunks again: raw, Deflate of zlib 1.3.1, of libdeflate 1.0 to 1.8 at a level from 1 to 12, or of libdeflate 1.19 to 1.26 at a level from 2 to 9, LZW, PackBits, or zstd of libzstd 1.5.2, 1.5.4, 1.5.5, 1.5.6 or 1.5.7 at a level from -7 to 22, or of libzstd 1.4.5 at a level whose search is greedy, lazy or lazy2. A zstd chunk that libtiff writes comes back where it fits in the window of its level and one block more |
 | zarr | the store, where arto can write each of its chunks again: raw, zstd, zlib, gzip, or blosc of lz4, blosclz, zstd or zlib |
 | N5 | the store, where arto can write each of its blocks again: raw, zlib, gzip, or blosc of lz4, blosclz, zstd or zlib |
 | HDF5 and IMS, npy and npz, NRRD, NIfTI, `.stack` | the file, where arto can write each of its chunks again |

@@ -5,7 +5,8 @@
 #     python3 -I entry_tiff_files.py <folder>
 #
 # Each sample type from 8 to 64 bits goes into a file of each layout: strips, tiles, and strips of the other byte
-# order. Each type also goes under LZW, PackBits and zstd, and each integer type under LZW with Predictor 2. The file
+# order. Each type also goes under LZW, PackBits, zstd and Deflate, and each integer type under LZW and Deflate with
+# Predictor 2. One type goes under Deflate at each level from 2 to 9. The file
 # files.txt names each file with what arto must do with it. The word bridge means that the file must come back byte
 # for byte. The chunks come from the imagecodecs that tifffile calls, outside this tree.
 import os
@@ -54,10 +55,15 @@ for dtype in TYPES:
     written(kind + "_lzw", data, rowsperstrip=8, compression="lzw")
     written(kind + "_packbits", data, rowsperstrip=8, compression="packbits")
     written(kind + "_zstd_tiles", data, tile=(16, 32), compression="zstd")
+    # Deflate of the libdeflate of imagecodecs, at the level 6 of tifffile, in strips and in tiles
+    written(kind + "_deflate", data, rowsperstrip=8, compression="deflate")
+    written(kind + "_deflate_tiles", data, tile=(16, 32), compression="deflate")
     if np.dtype(dtype).kind != "f":
         written(kind + "_lzw_predictor2", data, rowsperstrip=8, compression="lzw", predictor=2)
         written(kind + "_lzw_predictor2_be", data, rowsperstrip=8, compression="lzw", predictor=2, byteorder=">")
+        written(kind + "_deflate_predictor2", data, rowsperstrip=8, compression="deflate", predictor=2)
     else:
+        written(kind + "_deflate_predictor3", data, rowsperstrip=8, compression="deflate", predictor=3)
         # Predictor 3, the planes of the bytes of each sample, in strips, in tiles and in the other byte order
         written(kind + "_lzw_predictor3", data, rowsperstrip=8, compression="lzw", predictor=3)
         written(kind + "_zstd_predictor3_tiles", data, tile=(16, 32), compression="zstd", predictor=3)
@@ -66,6 +72,16 @@ for dtype in TYPES:
                 compression="lzw", predictor=3)
         written(kind + "_predictor3_planes", np.stack([data] * 3), photometric="minisblack",
                 planarconfig="separate", rowsperstrip=8, compression="lzw", predictor=3)
+# each level of libdeflate from 2 to 9: greedy, lazy and lazy2, in one strip of the whole image and in strips of 8 rows
+for level in range(2, 10):
+    written("uint16_deflate_level%d" % level, field(np.uint16, (300, 200)), compression="deflate",
+            compressionargs={"level": level})
+    written("uint16_deflate_level%d_strips" % level, field(np.uint16), rowsperstrip=8, compression="deflate",
+            compressionargs={"level": level})
+# the levels of libdeflate 1.26 that arto does not write: level 1, and the near-optimal levels 10 to 12
+for level in (1, 10, 11, 12):
+    written("uint16_deflate_level%d" % level, field(np.uint16, (300, 200)), "none", compression="deflate",
+            compressionargs={"level": level})
 # three samples a pixel, in one plane and in three
 written("uint64_rgb", np.stack([field(np.uint64)] * 3, axis=-1), photometric="rgb", rowsperstrip=8)
 written("float64_planes", np.stack([field(np.float64)] * 3), photometric="minisblack", planarconfig="separate",

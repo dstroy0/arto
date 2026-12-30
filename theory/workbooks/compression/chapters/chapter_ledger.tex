@@ -8084,3 +8084,109 @@ levels & groups past 1.8 \\
 }
 
 At levels 7 to 9, the groups of 1.0 to 1.6 and of 1.7 and 1.8 write the same streams. Status: measured.
+
+\section{\texorpdfstring{A writer of libdeflate 1.19 to 1.26, and the Deflate TIFFs of tifffile (R8)}{A writer of libdeflate 1.19 to 1.26, and the Deflate TIFFs of tifffile (R8)}}
+
+\texttt{deflate\_\allowbreak{}libdeflate.\allowbreak{}c} takes a third release, 1.19. Under it, the writer follows \texttt{deflate\_\allowbreak{}compress.\allowbreak{}c} of 1.26 at levels 2 to 9. Levels 2 to 4 are greedy, 5 to 7 lazy, and 8 and 9 lazy2. A request of 1.19 at level 1 or at 10 to 12 is out of range. tifffile writes Deflate through the libdeflate of imagecodecs, at level 6.
+
+The source of 1.26 gives these rules past 1.8. Status: read from the source.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.2261\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3228\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4511\linewidth-2\tabcolsep\relax}}
+\toprule
+rule & 1.8 & 1.26 \\
+\midrule
+\endhead
+depth and nice length, levels 2 to 9 & 6, 10; 12, 14; 24, 24; 20, 30; 40, 65; 100, 130; near-optimal at 8 and 9 & 6, 10; 12, 14; 16, 30; 16, 30; 35, 65; 100, 130; 300, 258; 600, 258 \\
+least block & 10,000 bytes & 5,000 bytes \\
+end of a block & 300,000 bytes on, or the input's end & the input's end where less than 305,000 bytes are left, or else 300,000 bytes on \\
+matches in a block & no limit & 50,000 \\
+cutoff of the split & 200 times the old observations & the new observations times 200 / 512, times the old. A block below 10,000 bytes of fewer than 8,192 items raises it \\
+least match length & 3 & from the count of literals in the first 4,096 bytes of the block, and 3 below 512 bytes \\
+greedy & a match of 3 bytes at least & a match of the least length at least. A match of 3 bytes lies within 4,096 bytes \\
+lazy & a longer match at the next place wins & the next match wins where 4 for each byte more, and 1 for each bit less of its offset, pass 2 \\
+lazy2 & none & a third search, two places on, at a quarter of the depth. It wins where the sum passes 6 \\
+a code of no symbol & its lengths stay 0 & symbols 0 and 1 take a codeword of 1 bit each \\
+\bottomrule
+\end{longtable}
+}
+
+The lazy parse counts its least match length again from the literals of the block. It does so after 10,000 bytes, and then each time that the block doubles. It counts the literals that occur more than once in 1,024.
+
+\texttt{deflate\_\allowbreak{}libdeflate\_\allowbreak{}check} now takes 72 inputs. The two new ones are 400 bytes of 8 letters with no 3 bytes twice, and 2,000 words of 4 bytes in a random order. The words come after 3,000 bytes of 8 letters. Each release from 1.19 to 1.26 codes each input at levels 2 to 9.
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4172\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2152\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1838\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1838\linewidth-2\tabcolsep\relax}}
+\toprule
+run & libraries & checks & failed \\
+\midrule
+\endhead
+the writer, against 1.0, 1.7, 1.8, 1.19 and 1.26, 70 inputs & 5 & 160 & 0 \\
+the writer, against 1.0, 1.7, 1.8 and 1.19 to 1.26, 70 inputs & 11 & 160 & 0 \\
+the writer, against 1.0, 1.7, 1.8 and 1.19 to 1.26, 72 inputs & 11 & 166 & 0 \\
+\bottomrule
+\end{longtable}
+}
+
+A first run stopped with a fault. At levels 8 and 9 of 1.19, the state took the cells of the binary trees and no cell of matches. The state now takes the cells of the hash chains there. Status: measured.
+
+Each mutant breaks one rule of 1.19, and runs against 1.0, 1.7, 1.8, 1.19 and 1.26.
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4003\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1999\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1999\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1999\linewidth-2\tabcolsep\relax}}
+\toprule
+mutant & inputs & checks & failed \\
+\midrule
+\endhead
+a least block of 10,000 bytes & 70 & 160 & 8 \\
+no raise of the cutoff for a short block & 70 & 160 & 8 \\
+a limit of 500,000 matches in a block & 70 & 160 & 0 \\
+a sample of 2,048 bytes for the least match length & 70 & 162 & 0 \\
+a count again after 20,000 bytes & 70 & 162 & 6 \\
+a greedy match of 3 bytes within 8,192 bytes & 70 & 162 & 4 \\
+a lazy match of 3 bytes within 4,096 bytes & 70 & 162 & 6 \\
+a lazy margin of 3 & 70 & 162 & 8 \\
+a lazy2 margin of 5 & 70 & 162 & 8 \\
+a code of no symbol with lengths of 0 & 70 & 162 & 0 \\
+\bottomrule
+\end{longtable}
+}
+
+The checks rose from 160 to 162 during the run, as two refusals of 1.19 came into the check. Four mutants passed, as no input reached their rules. Three new inputs reach them. The first is 400 bytes of 8 letters with no 3 bytes twice. The second is 2,000 words of 4 bytes in a random order after 3,000 bytes of 8 letters. The third is a run of 302,000 bytes.
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4246\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1918\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1918\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1918\linewidth-2\tabcolsep\relax}}
+\toprule
+mutant & inputs & checks & failed \\
+\midrule
+\endhead
+a limit of 500,000 matches in a block & 72 & 166 & 2 \\
+a sample of 2,048 bytes for the least match length & 72 & 166 & 2 \\
+a code of no symbol with lengths of 0 & 72 & 166 & 2 \\
+a block to the input's end only where less than 300,000 bytes are left & 73 & 168 & 2 \\
+the writer, against 1.0, 1.7, 1.8 and 1.19 to 1.26 & 73 & 168 & 0 \\
+\bottomrule
+\end{longtable}
+}
+
+Status: measured.
+
+The TIFF bridge takes the new release with no change of code. A chunk's part keeps the release in a byte, and the encode refuses a release or a level out of its range. \texttt{deflate\_\allowbreak{}libdeflate\_\allowbreak{}found} tries 1.19 at levels 2 to 9, after 1.0 to 1.8 at each level.
+
+\texttt{entry\_\allowbreak{}tiff\_\allowbreak{}check} now writes Deflate files of tifffile 2026.12.12 and imagecodecs 2026.11.11. Each type goes in strips and in tiles at level 6. Each integer type also goes under Predictor 2, and each float type under Predictor 3. \texttt{uint16} goes at each level from 2 to 9, in one strip and in strips of 8 rows. Levels 1, 10, 11 and 12 must have no bridge.
+
+The check gives 152 files, 608 checks and 0 failed. \texttt{entry\_\allowbreak{}zarr\_\allowbreak{}check} gives 90 checks, 0 failed.
+
+The six Deflate files of the entry on 64-bit samples now go in and come back byte for byte, under \texttt{-\allowbreak{}M 50327272}. Four of them had no bridge before: Predictor 2 and Predictor 3, at 64 by 64 and at 3,000 by 3,000.
+
+\texttt{compile\_\allowbreak{}alone} gives 86 sources, 0 errors and 19 warnings. The analyzer gives 0 findings in \texttt{deflate\_\allowbreak{}libdeflate.\allowbreak{}c}. \texttt{tiff\_\allowbreak{}bridge\_\allowbreak{}check} gives 311 checks, \texttt{tiff\_\allowbreak{}shard\_\allowbreak{}check} 557, \texttt{tiff\_\allowbreak{}samples\_\allowbreak{}check} 74, \texttt{tiff\_\allowbreak{}subfile\_\allowbreak{}check} 11, \texttt{zarr\_\allowbreak{}shard\_\allowbreak{}check} 21, the Parquet check 86 and \texttt{tiff\_\allowbreak{}values\_\allowbreak{}check} 140, with 0 failed. Status: measured.
+
+A run of the corpus of GDAL took place while the mutants ran in WSL. It gave 383 files, 225 compressed and 224 back byte for byte, against 228 and 228 in the run of the entry on 64-bit samples. Four files changed. The logs of \texttt{nodata\_\allowbreak{}byte} and \texttt{spaf27\_\allowbreak{}markedcorrect} read “FAILED: the platform places the pool of the program”, and the check counted each as not compressed. \texttt{stats\_\allowbreak{}nodata\_\allowbreak{}neginf} also came back not compressed, and \texttt{stats\_\allowbreak{}nodata\_\allowbreak{}neginf\_\allowbreak{}msvc} failed \texttt{-\allowbreak{}t}. The next run removed their logs before a read.
+
+By hand, \texttt{nodata\_\allowbreak{}byte} and \texttt{stats\_\allowbreak{}nodata\_\allowbreak{}neginf\_\allowbreak{}msvc} compress and pass \texttt{-\allowbreak{}t}. arto asks the system for 8 GiB at its start, and Windows commits all of it. The corpus check now counts a run that the platform does not start as a failure. Status: measured.
+
+The corpus run again, with WSL idle and the new check, gives 383 files, 228 compressed and 228 back byte for byte, with 0 failed. The counts equal those before, and so the new release brings back no more file of GDAL. The list of this run's results is \texttt{build/\allowbreak{}entry\_\allowbreak{}corpus\_\allowbreak{}check/\allowbreak{}gdal/\allowbreak{}\_\allowbreak{}.\allowbreak{}runs/\allowbreak{}20261230T034634Z.\allowbreak{}tsv}. Status: measured.

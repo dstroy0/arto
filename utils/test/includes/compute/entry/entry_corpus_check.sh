@@ -7,7 +7,8 @@
 #
 # The pattern, a shell glob, picks the files of the folder, and all of them where it names none. A '+' in a file's
 # name stands for '/' in the member that arto reads, from the first '+' to the suffix. A file that arto does not
-# compress counts and passes, since a corpus holds forms that arto does not read.
+# compress counts and passes, since a corpus holds forms that arto does not read. A run that the platform does not
+# start fails, since it read no file.
 #
 # A file that arto compresses must pass -t. Then -d writes it back byte for byte, or refuses it as a file with no bridge
 # and writes no file. Any other answer fails. The report counts the files that arto compressed and those that came
@@ -57,7 +58,14 @@ while IFS= read -r -d '' source; do
         if [ -z "$rank" ] ||
             ! "$ARTO" -k "${named[@]}" -a "$(printf 'tzyx' | tail -c "$rank")" -o "$crystal" "$source" \
                 > "$OUT/$label.log" 2>&1; then
-            result "$label" "not compressed" "$OUT/$label.log"
+            # a run that the platform did not start read no file, and so it fails and does not count as a form
+            if grep -q "FAILED: the platform" "$OUT/$label.log"; then
+                failed=$((failed + 1))
+                echo "  FAIL  $label: $(head -1 "$OUT/$label.log")"
+                result "$label" "FAIL: arto did not start" "$OUT/$label.log"
+            else
+                result "$label" "not compressed" "$OUT/$label.log"
+            fi
             continue
         fi
     fi
