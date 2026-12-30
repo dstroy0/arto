@@ -17,6 +17,8 @@ build/arto/arto -d -o out volume.fits.kcr       # writes volume.fits again, in t
 
 Keep the two files together. The crystal holds the samples, and the construction set, `.kcs`, holds the rest of the source file.
 
+**The format can still change.** Until it settles, a new version of arto does not have to read the crystals of an earlier one. Keep the program that wrote your crystals, or keep each source with the flag `-k`.
+
 ## What it reads
 
 Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack`, FITS and Parquet. An npy file does not name its axes, and `-a zyx` names them. A TIFF of more than one sample at each point, as a color file is, gives each sample a plane of a c axis. A TIFF sample holds 8, 16, 32 or 64 bits, and the file can take Predictor 2 or, for floating-point samples, Predictor 3.
