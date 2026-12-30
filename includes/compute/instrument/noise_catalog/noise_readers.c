@@ -15,9 +15,11 @@ static int noise_field_empty(const NoiseField *field)
            (field->rows == 0u) || (field->columns == 0u);
 }
 
+// The mean of `count` samples. A count of samples is a product of up to three counts of 32 bits, which can wrap to 0.
+// The mean of 0 samples is 0
 static unsigned short noise_rounded_mean(unsigned long long sum, unsigned long long count)
 {
-    return (unsigned short)((sum + (count / 2ULL)) / count);
+    return (count == 0ULL) ? 0u : (unsigned short)((sum + (count / 2ULL)) / count);
 }
 
 unsigned short noise_field_level(const NoiseField *field)
@@ -27,11 +29,6 @@ unsigned short noise_field_level(const NoiseField *field)
         return 0u;
     }
     const unsigned long long samples = (unsigned long long)field->frames * field->rows * field->columns;
-    // the product of three counts of 32 bits can wrap to 0, and the mean divides by it
-    if (samples == 0ULL)
-    {
-        return 0u;
-    }
     unsigned long long sum = 0ULL;
     for (unsigned long long at = 0ULL; at < samples; at += 1ULL)
     {
