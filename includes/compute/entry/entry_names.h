@@ -35,7 +35,7 @@ static inline unsigned int engine_name_placed(const char *name, unsigned long lo
     const int refused = (byte < 0x20u) || (byte == '<') || (byte == '>') || (byte == ':') || (byte == '"') ||
                         (byte == '|') || (byte == '?') || (byte == '*') ||
                         (ends_part && ((byte == ' ') || ((byte == '.') && !starts_part)));
-    const int mapped = ENGINE_NAMES_WINDOWS && refused;
+    const int mapped = refused && ENGINE_NAMES_WINDOWS;
     // U+F000 plus a byte under 0x80 is 0xEF, then 0x80 with the byte's top bit, then 0x80 with its low 6 bits
     out[0] = mapped ? 0xEFu : byte;
     out[1] = (unsigned char)(0x80u | (byte >> 6u));

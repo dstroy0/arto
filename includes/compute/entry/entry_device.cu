@@ -46,7 +46,7 @@ extern "C" int entry_on_device(void)
 // the floors' job of the device where the program reaches one, else 0. The host's threads then code the floors
 extern "C" CompressionFloorsJob entry_compression_floors(void)
 {
-    return (entry_on_device() != 0) ? compression_floors_job : 0;
+    return (entry_on_device() != 0) ? &compression_floors_job : 0;
 }
 
 extern "C" const CompressionFloorsSlots *entry_compression_slots(void)

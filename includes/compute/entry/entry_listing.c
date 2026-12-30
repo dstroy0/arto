@@ -666,9 +666,9 @@ static int entry_ranks_decode(const EngineStream *stream, const unsigned short *
         const unsigned long long word = entry_rank_word(keys[(rank < stream->ranks) ? rank : 0ULL], sign, floats);
         for (unsigned int plane = 0u; plane < planes; plane += 1u)
         {
-            const unsigned long long lane = (plane * count) + at;
-            rebuilt[lane] = (unsigned short)((word >> (16u * (planes - 1u - plane))) & 0xFFFFULL);
-            differ += ((lanes != EMBED_NULL) && (lanes[lane] != rebuilt[lane])) ? 1ULL : 0ULL;
+            const unsigned long long place = (plane * count) + at;
+            rebuilt[place] = (unsigned short)((word >> (16u * (planes - 1u - plane))) & 0xFFFFULL);
+            differ += ((lanes != EMBED_NULL) && (lanes[place] != rebuilt[place])) ? 1ULL : 0ULL;
         }
     }
     entry_phase_timed(ENTRY_PHASE_RANKS, ranks_begun);

@@ -53,7 +53,7 @@ jobs:
       # Each .c, .cu and .cpp of the folders of sources gets an entry, and the analyzer reads it. The analyzer skips an
       # entry of CUDA, and so each .cu goes as C++, which needs no toolkit. MMgr and embedded_types get no entry.
       - name: The compile database
-        run: python -I utils/maint/engine/clangd_database.py --under includes --no-toolchain --cuda-as-cxx --out build/sonarqube/compile_commands.json
+        run: python -I utils/maint/engine/clangd_database.py --under includes --no-toolchain --cuda-as-cxx --units --out build/sonarqube/compile_commands.json
 
       # The checks of includes run with the counters of GCC, and the scanner reads the report. A check that fails stops
       # the job before the scan.

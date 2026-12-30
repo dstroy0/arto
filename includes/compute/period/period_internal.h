@@ -12,6 +12,11 @@
 #include "embed_compiler_directives.h"
 #include "verba_scribo/verba_linea.h"
 
+// nvcc compiles each .cu as C++ in both of its passes, and period.c and period_host.c compile as C
+#ifdef __cplusplus
+#include "platform/platform_device.h"
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -152,10 +157,7 @@ extern "C"
 }
 #endif
 
-// nvcc compiles each .cu as C++ in both of its passes, and period.c and period_host.c compile as C
 #ifdef __cplusplus
-#include "platform/platform_device.h"
-
 // the histogram of the lanes on the device, which the device body and the record of the engine both launch
 PLATFORM_DEVICE_KERNEL(period_histogram_kernel, const unsigned short *lanes, unsigned long long voxels,
                        unsigned int *histogram);

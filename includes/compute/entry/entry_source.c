@@ -630,8 +630,9 @@ typedef struct
     unsigned int element_bytes;
     unsigned int planes;
     unsigned long long times;
-    unsigned long long mask;
+    unsigned long long element_mask;
     unsigned long long offset;
+    unsigned long long column_step;
 } EntryParentWalk;
 
 // The walk of `stream` over `capacity` bytes of elements. 1, or 0 with the error set where the stream's lanes are not
@@ -655,27 +656,40 @@ static int entry_parent_walk(const EngineStream *stream, unsigned long long capa
         walk->stride[axis - 1u] = elements;
         elements *= sizes[axis - 1u];
     }
-    walk->mask = (walk->element_bytes == 1u) ? 0xFFULL : 0xFFFFULL;
+    walk->element_mask = (walk->element_bytes == 1u) ? 0xFFULL : 0xFFFFULL;
     // a signed source's lanes are its words plus 2^15, and an unsigned one's are its words
     walk->offset = signed_lanes ? 0x8000ULL : 0ULL;
     walk->times = stream->extent[0] / walk->planes;
+    walk->column_step = (walk->placed[3] >= 0) ? (walk->stride[walk->placed[3]] * walk->element_bytes) : 0ULL;
     return ENGINE_CHECK(((elements * walk->planes) == entry_lanes(stream->extent)) &&
                             ((elements * walk->element_bytes) <= capacity) && (stream->lane_offset == walk->offset),
                         stream, error, ENGINE_ERROR_REQUEST);
 }
 
-// the place of the element at t z y x in the parent's own order
-static unsigned long long entry_parent_place(const EntryParentWalk *walk, unsigned long long time,
-                                             unsigned long long depth, unsigned long long row,
-                                             unsigned long long column)
+// The place of the first byte of row `line` of the lanes in the parent's own order. The rows of a plane count y first,
+// then z, then t
+static unsigned long long entry_parent_row(const EntryParentWalk *walk, const unsigned long long extent[4],
+                                           unsigned long long line)
 {
-    const unsigned long long where[4] = {time, depth, row, column};
+    const unsigned long long where[3] = {line / (extent[1] * extent[2]), (line / extent[2]) % extent[1],
+                                         line % extent[2]};
     unsigned long long to = 0ULL;
-    for (unsigned int target = 0u; target < 4u; target += 1u)
+    for (unsigned int target = 0u; target < 3u; target += 1u)
     {
         to += (walk->placed[target] >= 0) ? (where[target] * walk->stride[walk->placed[target]]) : 0ULL;
     }
-    return to;
+    return to * walk->element_bytes;
+}
+
+// The lane of the element word `word` under `plane_offset`. A signed element's word goes to 0 to 65535 with its sign
+// bit extended to 16 bits
+static unsigned long long entry_lane_signed(unsigned long long word, unsigned long long plane_offset,
+                                            unsigned long long element_mask)
+{
+    const unsigned long long sign = (element_mask + 1ULL) >> 1u;
+    const unsigned long long wide =
+        ((plane_offset != 0ULL) && ((word & sign) != 0ULL)) ? (word - (element_mask + 1ULL)) : word;
+    return (plane_offset + wide) & 0xFFFFULL;
 }
 
 // The lanes put back as the parent's elements, each its bytes little end first, in the parent's own order: the
@@ -688,36 +702,28 @@ int entry_parent_elements(const unsigned short *lanes, const EngineStream *strea
     {
         return 0;
     }
-    unsigned long long at = 0ULL;
+    const unsigned long long columns = stream->extent[3];
+    const unsigned long long lines = walk.times * stream->extent[1] * stream->extent[2];
     unsigned long long outside = 0ULL;
-    for (unsigned int plane = 0u; plane < walk.planes; plane += 1u)
+    for (unsigned long long line = 0ULL; line < (lines * walk.planes); line += 1ULL)
     {
-        const unsigned long long word_at = 2ULL * (walk.planes - 1u - plane);
+        const unsigned long long plane = line / lines;
         // the read shifted the most significant word of a signed element alone (engine_source_read)
-        const unsigned long long plane_offset = (plane == 0u) ? walk.offset : 0ULL;
-        for (unsigned long long time = 0ULL; time < walk.times; time += 1ULL)
+        const unsigned long long plane_offset = (plane == 0ULL) ? walk.offset : 0ULL;
+        unsigned char *const row =
+            out + entry_parent_row(&walk, stream->extent, line % lines) + (2ULL * (walk.planes - 1u - plane));
+        for (unsigned long long column = 0ULL; column < columns; column += 1ULL)
         {
-            for (unsigned long long depth = 0ULL; depth < stream->extent[1]; depth += 1ULL)
+            // The lane less the offset, kept to the element's bits, is the two's complement word of a signed element.
+            // For an unsigned element it is the word, which must fit the element
+            const unsigned long long held = (unsigned long long)lanes[(line * columns) + column];
+            const unsigned long long word = (held - plane_offset) & walk.element_mask;
+            outside += ((plane_offset == 0ULL) && (held > walk.element_mask)) ? 1ULL : 0ULL;
+            unsigned char *const element = row + (column * walk.column_step);
+            element[0] = (unsigned char)(word & 0xFFULL);
+            if (walk.element_bytes != 1u)
             {
-                for (unsigned long long row = 0ULL; row < stream->extent[2]; row += 1ULL)
-                {
-                    for (unsigned long long column = 0ULL; column < stream->extent[3]; column += 1ULL)
-                    {
-                        // The lane less the offset, kept to the element's bits, is the two's complement word of a
-                        // signed element. For an unsigned element it is the word, which must fit the element
-                        const unsigned long long lane = (unsigned long long)lanes[at];
-                        const unsigned long long word = (lane - plane_offset) & walk.mask;
-                        outside += ((plane_offset == 0ULL) && (lane > walk.mask)) ? 1ULL : 0ULL;
-                        unsigned char *const element =
-                            out + (entry_parent_place(&walk, time, depth, row, column) * walk.element_bytes) + word_at;
-                        element[0] = (unsigned char)(word & 0xFFULL);
-                        if (walk.element_bytes != 1u)
-                        {
-                            element[1] = (unsigned char)(word >> 8u);
-                        }
-                        at += 1ULL;
-                    }
-                }
+                element[1] = (unsigned char)(word >> 8u);
             }
         }
     }
@@ -732,36 +738,22 @@ int entry_parent_lanes(const unsigned char *elements, unsigned long long count, 
     {
         return 0;
     }
-    const unsigned long long sign = (walk.mask + 1ULL) >> 1u;
-    unsigned long long at = 0ULL;
-    for (unsigned int plane = 0u; plane < walk.planes; plane += 1u)
+    const unsigned long long lines = walk.times * stream->extent[1] * stream->extent[2];
+    unsigned short *to = lanes;
+    for (unsigned long long line = 0ULL; line < (lines * walk.planes); line += 1ULL)
     {
-        const unsigned long long word_at = 2ULL * (walk.planes - 1u - plane);
-        const unsigned long long plane_offset = (plane == 0u) ? walk.offset : 0ULL;
-        for (unsigned long long time = 0ULL; time < walk.times; time += 1ULL)
+        const unsigned long long plane = line / lines;
+        const unsigned long long plane_offset = (plane == 0ULL) ? walk.offset : 0ULL;
+        const unsigned char *element =
+            elements + entry_parent_row(&walk, stream->extent, line % lines) + (2ULL * (walk.planes - 1u - plane));
+        for (unsigned long long column = 0ULL; column < stream->extent[3]; column += 1ULL)
         {
-            for (unsigned long long depth = 0ULL; depth < stream->extent[1]; depth += 1ULL)
-            {
-                for (unsigned long long row = 0ULL; row < stream->extent[2]; row += 1ULL)
-                {
-                    for (unsigned long long column = 0ULL; column < stream->extent[3]; column += 1ULL)
-                    {
-                        const unsigned char *const element =
-                            elements + (entry_parent_place(&walk, time, depth, row, column) * walk.element_bytes) +
-                            word_at;
-                        const unsigned long long word =
-                            (unsigned long long)element[0] |
-                            ((walk.element_bytes != 1u) ? ((unsigned long long)element[1] << 8u) : 0ULL);
-                        // A signed element's top word plus 2^15 lies in 0 to 65535, its sign bit taken as the read
-                        // takes it. Any other word is the lane as it is
-                        const unsigned long long lane = ((plane_offset != 0ULL) && ((word & sign) != 0ULL))
-                                                            ? ((plane_offset + word) - (walk.mask + 1ULL))
-                                                            : (plane_offset + word);
-                        lanes[at] = (unsigned short)(lane & 0xFFFFULL);
-                        at += 1ULL;
-                    }
-                }
-            }
+            const unsigned long long high = (walk.element_bytes != 1u) ? ((unsigned long long)element[1] << 8u) : 0ULL;
+            // The sum of a signed element's top word and 2^15, kept to the element's bits, takes its sign bit as the
+            // read takes it. For a word with no offset the sum is the word
+            *to = (unsigned short)entry_lane_signed(element[0] | high, plane_offset, walk.element_mask);
+            to += 1u;
+            element += walk.column_step;
         }
     }
     return 1;
@@ -774,15 +766,23 @@ static int entry_parent_spliced(const EngineParent *parent)
            (parent->format == KREP_PARENT_NIFTI) || (parent->format == KREP_PARENT_STACK);
 }
 
-// 1 where the crystal's parent has a bridge that writes it again. A TIFF file has one only where its read filled the
-// side bytes. Its chunks then hold uncompressed or lossless JPEG samples, which give the chunks back. A spliced file
-// has one only where its read filled the side bytes too
-int entry_parent_bridged(const EngineParent *parent, const EngineSideBytes *side)
+// 1 where a bridge writes the parent's format from its side and all of its elements. A TIFF file has one only where its
+// read filled the side bytes. Its chunks then hold uncompressed or lossless JPEG samples, which give the chunks back. A
+// spliced file has one only where its read filled the side bytes too. The writer of a TIFF of many channels holds the
+// elements of each channel
+static int entry_parent_written(const EngineParent *parent, const EngineSideBytes *side)
 {
     return (parent->format == KREP_PARENT_DICOM) || (parent->format == KREP_PARENT_FITS) ||
            (((parent->format == KREP_PARENT_TIFF) || (parent->format == KREP_PARENT_HDF5) ||
              entry_parent_spliced(parent)) &&
             (side->leaves != 0ULL));
+}
+
+// 1 where the crystal's parent has a bridge that writes it again. A crystal of one channel of many does not hold the
+// elements of its parent, and so that parent has no bridge
+int entry_parent_bridged(const EngineParent *parent, const EngineSideBytes *side)
+{
+    return (parent->channels == 1ULL) && entry_parent_written(parent, side);
 }
 
 // Each member of the parent written again from its elements and the side bytes of its construction set. Where `each`
@@ -796,7 +796,7 @@ int entry_parent_members(const EngineParent *parent, const EngineSideBytes *side
     const unsigned long long pixels = count * KREP_PARENT_ELEMENT_BYTES(parent->element);
     // the read gave the series slice after slice in the order of the side's leaves, each slice as many bytes as the
     // next
-    if (!ENGINE_CHECK(entry_parent_bridged(parent, side) && (leaves != 0ULL) && ((pixels % leaves) == 0ULL), parent,
+    if (!ENGINE_CHECK(entry_parent_written(parent, side) && (leaves != 0ULL) && ((pixels % leaves) == 0ULL), parent,
                       error, ENGINE_ERROR_REQUEST))
     {
         return 0;

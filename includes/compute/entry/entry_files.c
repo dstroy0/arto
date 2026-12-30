@@ -347,10 +347,10 @@ long engine_source_prefetch(const char *source, const char *sample, EngineError 
     // and its name and extra field at max 65,535 bytes each
     unsigned long long begin = ~0ULL;
     unsigned long long end = 0ULL;
-    for (unsigned long long at = first; at < (first + count); at += 1ULL)
+    for (unsigned long long member = first; member < (first + count); member += 1ULL)
     {
         ZipEntry entry;
-        if (!zip_entry_at(archive, at, &entry, error))
+        if (!zip_entry_at(archive, member, &entry, error))
         {
             return ENGINE_ERROR;
         }

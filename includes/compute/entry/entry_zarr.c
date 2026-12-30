@@ -671,7 +671,9 @@ static void entry_zarr_array(EntryZarrWalk *walk)
     // an array the read cannot describe goes into no shard, and the store then goes as one array, as before
     walk->coded = walk->coded && coded;
     EntryZarrStore *const store = walk->store;
-    if (walk->ok && coded && (store->arrays != EMBED_NULL))
+    // An array that the store gained after the first pass has no room in the cells. The count then differs from that of
+    // the first pass, and entry_zarr_store refuses the store
+    if (walk->ok && coded && (walk->count < store->count))
     {
         const unsigned int at = walk->count;
         char *const path = &store->paths[(embed_word)at * ENTRY_PATH_CAPACITY];
@@ -852,6 +854,7 @@ int entry_zarr_store(const char *root, const char *axes, EntryZarrStore *store, 
         ok = ENGINE_CHECK((store->arrays != EMBED_NULL) && (store->layouts != EMBED_NULL) &&
                               (store->paths != EMBED_NULL),
                           store, error, ENGINE_ERROR_RESOURCE);
+        store->count = ok ? count : 0u;
         walk->count = 0u;
         walk->length = 0u;
         walk->relative[0] = '\0';
@@ -862,7 +865,6 @@ int entry_zarr_store(const char *root, const char *axes, EntryZarrStore *store, 
             // a store that changed between the passes holds other arrays than the first pass counted
             ok = ENGINE_CHECK(walk->ok && walk->coded && (walk->count == count), root, error, ENGINE_ERROR_LOGIC);
         }
-        store->count = count;
         ok = ok && ENGINE_CHECK(entry_zarr_store_ordered(store), store, error, ENGINE_ERROR_RESOURCE);
     }
     platform_cell_released(walk, platform_place_g_program_owner);

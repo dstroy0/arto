@@ -23,7 +23,8 @@
 # alone and gives --no-toolchain, which asks imp for no toolkit, and thus builds no imp.
 #
 # The analyzer of SonarQube skips an entry of CUDA. The workflow thus gives --cuda-as-cxx, and each .cu goes as C++ with
-# no body of a kernel.
+# no body of a kernel. It also gives --units. A header that compiles alone leaves its static functions unused, and the
+# analyzer reads each header through the sources that include it.
 import argparse
 import json
 import os
@@ -195,6 +196,8 @@ def arguments():
                         help="ask imp for no CUDA and no MSVC; a CUDA entry gets no toolkit, for a reader of C alone")
     parser.add_argument("--cuda-as-cxx", action="store_true",
                         help="give each .cu as C++, for a reader that has no CUDA")
+    parser.add_argument("--units", action="store_true",
+                        help="give no header an entry, for a reader that reads a header through its sources")
     return parser.parse_args()
 
 
@@ -261,6 +264,8 @@ def main():
     counts = {"cuda": 0, "c": 0, "c++": 0}
     for path in files:
         if bounds and (in_library(path) or not any(path.startswith(bound) for bound in bounds)):
+            continue
+        if options.units and path.endswith(".h"):
             continue
         if path.endswith(".cpp"):
             type = "c++"

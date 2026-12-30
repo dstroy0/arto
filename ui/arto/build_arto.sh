@@ -9,7 +9,8 @@
 #     ui/arto/build_arto.sh
 #
 # A bench links the parts of arto in place of its command line. It names its C in ARTO_PROGRAM and its program in
-# ARTO_NAME, and the build then writes build/<ARTO_NAME>_host/<ARTO_NAME>.
+# ARTO_NAME, and the build then writes build/<ARTO_NAME>_host/<ARTO_NAME>. ARTO_DEVICE names a C file that plays the
+# device in place of entry_no_device.c.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +40,8 @@ PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack for
           formats/dicom codecs/ljpeg formats/splice formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
           codecs/plio codecs/hcompress compute/instrument/noise_catalog)
 INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack")
-SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error,no_device}.c)
+SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error}.c
+         "${ARTO_DEVICE:-$TOP/includes/compute/entry/entry_no_device.c}")
 for portable in "${PORTABLE[@]}"; do
     for includes in "$TOP/includes" "$BASE_INCLUDES" "$EXPORT_INCLUDES"; do
         [ -d "$includes/$portable" ] || continue

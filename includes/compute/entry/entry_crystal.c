@@ -416,6 +416,18 @@ static int entry_member_placed(const EntryParentFolder *folder, const char *name
            ENGINE_IO(entry_directories_make(path, 0, &made) != 0, path, folder->error);
 }
 
+// The file of member `member` of `side` under the folder removed. A name that the bridge refuses names no file of it
+static void entry_member_removed(const EntryParentFolder *folder, const EngineSideBytes *side,
+                                 unsigned long long member)
+{
+    char path[ENTRY_PATH_CAPACITY];
+    if (entry_member_placed(folder, side->names + side->name_start[member],
+                            side->name_start[member + 1ULL] - side->name_start[member], path, EMBED_SIZEOF(path)))
+    {
+        (void)platform_file_removed(path);
+    }
+}
+
 static int entry_member_filed(void *context, const char *name, unsigned long long name_length,
                               const unsigned char *bytes, unsigned long long count)
 {
@@ -431,8 +443,14 @@ static int entry_member_filed(void *context, const char *name, unsigned long lon
 int entry_parent_filed(const EngineView *view, const char *folder, const EntryFileHeard *heard, EngineError *error)
 {
     EntryParentFolder filed = {folder, error, heard, 0ULL};
-    return entry_parent_members(&view->parent, &view->side, view->elements, view->count, entry_member_filed, &filed,
-                                error);
+    const int ok = entry_parent_members(&view->parent, &view->side, view->elements, view->count, entry_member_filed,
+                                        &filed, error);
+    // no file of a failed bridge stays: not a file that it wrote whole, and not the file that it could not end
+    for (unsigned long long member = 0ULL; !ok && (member < filed.filed); member += 1ULL)
+    {
+        entry_member_removed(&filed, &view->side, member);
+    }
+    return ok;
 }
 
 // The files of a construction set: each leaf's member by its name and bytes. A shard of a FITS or TIFF parent writes
@@ -538,7 +556,7 @@ static unsigned long long entry_tile_side(const EngineArrayExtent *extent, unsig
         return 0ULL;
     }
     unsigned long long side = 1ULL;
-    while (((side * 2ULL) <= (room / (side * 2ULL))))
+    while ((side * 2ULL) <= (room / (side * 2ULL)))
     {
         side *= 2ULL;
     }
@@ -1435,6 +1453,24 @@ typedef struct
     EngineSeal fresh;
 } EntryBatchTile;
 
+// The record of the batch's tile `count` begun, all 0 but its mark of a constant tile. The tile is `tile` of the grid.
+// The answer is the most lanes that a tile of the batch codes, where `widest` is that count before this tile
+static unsigned long long entry_batch_tile(const EntryShardWriter *writer, EntryBatchTile *one, unsigned int count,
+                                           unsigned long long tile, unsigned long long widest)
+{
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = one, .bytes = EMBED_SIZEOF(*one), .val = 0);
+    one->constant = entry_writer_constant(writer, tile);
+    const unsigned long long lanes = entry_tile_lanes(writer, count);
+    return (!one->constant && (lanes > widest)) ? lanes : widest;
+}
+
+// 1 where the batch can take the tile after `one`. The device then holds the lanes of that tile beside the slots of the
+// batch. `count` tiles are in the batch, and `last` is 1 where no tile comes after them
+static int entry_batch_room(const EntryShardWriter *writer, const EntryBatchTile *one, unsigned int count, int last)
+{
+    return one->constant || last || entry_device_room(entry_tile_lanes(writer, count) * ENTRY_DEVICE_LANE_BYTES);
+}
+
 // The tiles that one batch of the grid holds at most on the host. A tile of `lanes` lanes takes
 // ENTRY_TILE_LANE_BYTES a lane while it works, and each other tile of the batch ENTRY_BATCH_LANE_BYTES. The budget is
 // `lanes_most` lanes at ENTRY_TILE_LANE_BYTES each
@@ -1715,16 +1751,11 @@ static int entry_shard_grid(const EntryCrystalIngest *ingest, const EngineSideBy
         while (ok && room && (count < most) && ((tile + count) < tiles))
         {
             EntryBatchTile *const one = &batch[count];
-            EMBED_CALL(memor.set, MemoriaCfg, .dst = one, .bytes = EMBED_SIZEOF(*one), .val = 0);
-            one->constant = entry_writer_constant(writer, tile + count);
-            const unsigned long long lanes = entry_tile_lanes(writer, count);
-            widest = (!one->constant && (lanes > widest)) ? lanes : widest;
-            *raw_bytes += one->constant ? (lanes * 2ULL) : 0ULL;
+            widest = entry_batch_tile(writer, one, count, tile + count, widest);
+            *raw_bytes += one->constant ? (entry_tile_lanes(writer, count) * 2ULL) : 0ULL;
             ok = one->constant || entry_batch_begun(ingest, side, writer, count, one, raw_bytes);
             count += 1u;
-            // the next tile's lift takes the device's room beside the slots that the batch holds
-            room = one->constant || ((tile + count) >= tiles) ||
-                   entry_device_room(entry_tile_lanes(writer, count) * ENTRY_DEVICE_LANE_BYTES);
+            room = entry_batch_room(writer, one, count, (tile + count) >= tiles);
         }
         unsigned int filled = 0u;
         for (unsigned int at = 0u; at < count; at += 1u)
@@ -1961,19 +1992,45 @@ static int entry_shard_closed(const EntryCrystalIngest *ingest, const EngineSide
 #define ENTRY_ZARR_TILE_SHAPE ENTRY_ZARR_TILE_SLABS
 #endif
 
+// The bytes, the CRC-32 and the root of each of the `count` parts of a shard, every one 0. The caller gives them back
+// before its call returns, and so they are cells of the temporary tier. 1, or 0 with the error set where the pool
+// refuses one. The caller gives back each cell that the pool gave
+static int entry_parts_taken(unsigned long long count, unsigned long long **part_bytes, unsigned long long **part_crc,
+                             EngineSignum **roots, EngineError *error)
+{
+    const embed_word cells = (embed_word)count + 1u;
+    *part_bytes = (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
+                                                              platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+    *part_crc = (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
+                                                            platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+    *roots = (EngineSignum *)platform_cell_cleared(cells, EMBED_SIZEOF(EngineSignum), platform_place_g_program_owner,
+                                                   PLATFORM_TIER_TEMPORARY);
+    return ENGINE_CHECK((*part_bytes != EMBED_NULL) && (*part_crc != EMBED_NULL) && (*roots != EMBED_NULL), part_bytes,
+                        error, ENGINE_ERROR_RESOURCE);
+}
+
+// The tile of one chunk of `layout` into `tile`, each axis at the chunk's size or at its own where that is less. The
+// answer is the lanes of the tile
+static unsigned long long entry_zarr_tile_one(const ZarrLayout *layout, int channel_axis, unsigned long long planes,
+                                              unsigned long long *tile)
+{
+    unsigned long long lanes = planes;
+    for (unsigned int axis = 0u; axis < layout->extent.rank; axis += 1u)
+    {
+        const unsigned long long size = layout->extent.sizes[axis];
+        tile[axis] = ((int)axis == channel_axis) ? 0ULL : ((layout->chunk[axis] < size) ? layout->chunk[axis] : size);
+        lanes *= ((int)axis == channel_axis) ? 1ULL : tile[axis];
+    }
+    return lanes;
+}
+
 // The tile of whole chunks of `layout` within `left` lanes into `tile`. Each axis from the last takes the most chunks
 // that fit, up to its size. An axis that does not go whole keeps the axes before it at one chunk
 static void entry_zarr_tile_chunks(const ZarrLayout *layout, int channel_axis, unsigned long long planes,
                                    unsigned long long left, unsigned long long *tile)
 {
     const unsigned int rank = layout->extent.rank;
-    unsigned long long lanes = planes;
-    for (unsigned int axis = 0u; axis < rank; axis += 1u)
-    {
-        const unsigned long long size = layout->extent.sizes[axis];
-        tile[axis] = ((int)axis == channel_axis) ? 0ULL : ((layout->chunk[axis] < size) ? layout->chunk[axis] : size);
-        lanes *= ((int)axis == channel_axis) ? 1ULL : tile[axis];
-    }
+    unsigned long long lanes = entry_zarr_tile_one(layout, channel_axis, planes, tile);
     for (unsigned int axis = rank; axis > 0u; axis -= 1u)
     {
         const unsigned int at = axis - 1u;
@@ -2001,13 +2058,7 @@ static void entry_zarr_tile_slabs(const ZarrLayout *layout, int channel_axis, un
                                   unsigned long long left, unsigned long long *tile)
 {
     const unsigned int rank = layout->extent.rank;
-    unsigned long long lanes = planes;
-    for (unsigned int axis = 0u; axis < rank; axis += 1u)
-    {
-        const unsigned long long size = layout->extent.sizes[axis];
-        tile[axis] = ((int)axis == channel_axis) ? 0ULL : ((layout->chunk[axis] < size) ? layout->chunk[axis] : size);
-        lanes *= ((int)axis == channel_axis) ? 1ULL : tile[axis];
-    }
+    unsigned long long lanes = entry_zarr_tile_one(layout, channel_axis, planes, tile);
     if (lanes <= left)
     {
         entry_zarr_tile_chunks(layout, channel_axis, planes, left, tile);
@@ -2192,22 +2243,10 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
     entry_phase_timed(ENTRY_PHASE_SIDE, side_begun);
     record->source_read = ok ? 1ULL : 0ULL;
     const unsigned long long count = ok ? zarr_shard_crystals(&side, store.images) : 0ULL;
-    const embed_word cells = (embed_word)count + 1u;
-    // each part's bytes, CRC-32 and root end with this call: cells of the temporary tier
-    unsigned long long *const part_bytes =
-        ok ? (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
-                                                         platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    unsigned long long *const part_crc =
-        ok ? (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
-                                                         platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    EngineSignum *const roots =
-        ok ? (EngineSignum *)platform_cell_cleared(cells, EMBED_SIZEOF(EngineSignum), platform_place_g_program_owner,
-                                                   PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    ok = ok && ENGINE_CHECK((part_bytes != EMBED_NULL) && (part_crc != EMBED_NULL) && (roots != EMBED_NULL),
-                            &part_bytes, error, ENGINE_ERROR_RESOURCE);
+    unsigned long long *part_bytes = EMBED_NULL;
+    unsigned long long *part_crc = EMBED_NULL;
+    EngineSignum *roots = EMBED_NULL;
+    ok = ok && entry_parts_taken(count, &part_bytes, &part_crc, &roots, error);
     EntryShardWriter writer;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &writer, .bytes = EMBED_SIZEOF(writer), .val = 0);
     writer.parent = KREP_PARENT_ZARR;
@@ -2313,22 +2352,10 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     {
         count += entry_leaf_crystals(parent, &side, leaf);
     }
-    const embed_word cells = (embed_word)count + 1u;
-    // each part's bytes, CRC-32 and root end with this call: cells of the temporary tier
-    unsigned long long *const part_bytes =
-        ok ? (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
-                                                         platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    unsigned long long *const part_crc =
-        ok ? (unsigned long long *)platform_cell_cleared(cells, EMBED_SIZEOF(unsigned long long),
-                                                         platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    EngineSignum *const roots =
-        ok ? (EngineSignum *)platform_cell_cleared(cells, EMBED_SIZEOF(EngineSignum), platform_place_g_program_owner,
-                                                   PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    ok = ok && ENGINE_CHECK((part_bytes != EMBED_NULL) && (part_crc != EMBED_NULL) && (roots != EMBED_NULL),
-                            &part_bytes, error, ENGINE_ERROR_RESOURCE);
+    unsigned long long *part_bytes = EMBED_NULL;
+    unsigned long long *part_crc = EMBED_NULL;
+    EngineSignum *roots = EMBED_NULL;
+    ok = ok && entry_parts_taken(count, &part_bytes, &part_crc, &roots, error);
     // the writer takes each image's or tile's elements as its crystal checks, and the parent's CRC-32 with them
     EntryShardWriter writer;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &writer, .bytes = EMBED_SIZEOF(writer), .val = 0);
@@ -2591,17 +2618,12 @@ static int entry_load_grid(const char *shard, const KrepShardPart *parts, unsign
         while (ok && room && (count < most) && ((tile + count) < tiles))
         {
             EntryBatchTile *const one = &batch[count];
-            EMBED_CALL(memor.set, MemoriaCfg, .dst = one, .bytes = EMBED_SIZEOF(*one), .val = 0);
-            one->constant = entry_writer_constant(writer, tile + count);
-            const unsigned long long lanes = entry_tile_lanes(writer, count);
-            widest = (!one->constant && (lanes > widest)) ? lanes : widest;
+            widest = entry_batch_tile(writer, one, count, tile + count, widest);
             ok = one->constant || (ENGINE_CHECK(*part < crystals, part, error, ENGINE_ERROR_LOGIC) &&
                                    entry_load_begun(shard, &parts[*part], side, writer, one, record, error));
             *part += one->constant ? 0ULL : 1ULL;
             count += 1u;
-            // the next tile's lower takes the device's room beside the slots that the batch holds
-            room = one->constant || ((tile + count) >= tiles) ||
-                   entry_device_room(entry_tile_lanes(writer, count) * ENTRY_DEVICE_LANE_BYTES);
+            room = entry_batch_room(writer, one, count, (tile + count) >= tiles);
         }
         // a decode that leaves the device no room for a lower decodes at once at its end
         for (unsigned int at = 0u; ok && (at < count); at += 1u)
@@ -2793,11 +2815,12 @@ static int entry_zarr_member_filed(void *context, unsigned long long member, con
     char path[ENTRY_PATH_CAPACITY];
     const int placed =
         entry_member_placed(&store->folder, side->names + side->name_start[member],
-                            side->name_start[member + 1ULL] - side->name_start[member], path, EMBED_SIZEOF(path)) &&
-        ENGINE_IO(platform_file_written(path, bytes, count) != 0, path, store->folder.error);
+                            side->name_start[member + 1ULL] - side->name_start[member], path, EMBED_SIZEOF(path));
+    // the mark comes before the write, since a write that fails can leave a part of the file
     store->written[member] = placed ? 1u : 0u;
     const EntryFileHeard *const heard = store->folder.heard;
-    return placed && ((heard == EMBED_NULL) || heard->placed(heard->context, member, 0ULL, count));
+    return placed && ENGINE_IO(platform_file_written(path, bytes, count) != 0, path, store->folder.error) &&
+           ((heard == EMBED_NULL) || heard->placed(heard->context, member, 0ULL, count));
 }
 
 // A zarr store written from its shard's crystals at `parts`, one an image in order, under `folder`, or checked alone
@@ -2821,7 +2844,7 @@ static int entry_zarr_shard_filed(const char *shard, const KrepShardPart *parts,
     writer.parent = KREP_PARENT_ZARR;
     int ok =
         ENGINE_CHECK(!to_file || (store.written != EMBED_NULL), &store, error, ENGINE_ERROR_RESOURCE) &&
-        (zarr_shard_begun(&writer.zarr, side, to_file ? entry_zarr_member_filed : EMBED_NULL, &store, error) == 0L);
+        (zarr_shard_begun(&writer.zarr, side, to_file ? &entry_zarr_member_filed : EMBED_NULL, &store, error) == 0L);
     if (ok)
     {
         entry_zarr_open_noted(shard, side, lanes_most);
@@ -2843,21 +2866,19 @@ static int entry_zarr_shard_filed(const char *shard, const KrepShardPart *parts,
         members += side->member_bytes[member];
     }
     ok = ok &&
-         ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == members), &writer, error, ENGINE_ERROR_LOGIC);
+         ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == members), &writer, error,
+                      ENGINE_ERROR_LOGIC) &&
+         entry_set_root(roots, images, &record->root, error);
     // only a file the load wrote goes on a failure, since a path that failed its checks may name another
     for (unsigned long long member = 0ULL; !ok && (store.written != EMBED_NULL) && (member < side->leaves);
          member += 1ULL)
     {
-        char path[ENTRY_PATH_CAPACITY];
-        if ((store.written[member] != 0u) &&
-            entry_member_placed(&store.folder, side->names + side->name_start[member],
-                                side->name_start[member + 1ULL] - side->name_start[member], path, EMBED_SIZEOF(path)))
+        if (store.written[member] != 0u)
         {
-            (void)platform_file_removed(path);
+            entry_member_removed(&store.folder, side, member);
         }
     }
     platform_cell_released(store.written, platform_place_g_program_owner);
-    ok = ok && entry_set_root(roots, images, &record->root, error);
     record->parent_members = ok ? side->leaves : 0ULL;
     return ok;
 }
@@ -2922,23 +2943,24 @@ int entry_shard_filed(const char *shard, const char *folder, const EntryFileHear
     const EntryParentFolder filed = {folder, error, EMBED_NULL, 0ULL};
     const int to_file = ok && (folder != EMBED_NULL);
     // only a file the load made goes on a failure, since a path that failed its checks may name another
-    const int made = to_file &&
-                     entry_member_placed(&filed, side.names, side.name_start[1], file.path, EMBED_SIZEOF(file.path)) &&
-                     ENGINE_IO(platform_file_written(file.path, file.path, 0ULL) != 0, file.path, error);
-    ok = ok && (!to_file || made);
+    const int placed =
+        to_file && entry_member_placed(&filed, side.names, side.name_start[1], file.path, EMBED_SIZEOF(file.path));
+    ok = ok &&
+         (!to_file || (placed && ENGINE_IO(platform_file_written(file.path, file.path, 0ULL) != 0, file.path, error)));
     EntryShardWriter writer;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &writer, .bytes = EMBED_SIZEOF(writer), .val = 0);
     writer.parent = parent;
-    ok = ok && entry_writer_begun(&writer, parent, &side, to_file ? entry_shard_placed : EMBED_NULL, &file, error) &&
+    ok = ok && entry_writer_begun(&writer, parent, &side, to_file ? &entry_shard_placed : EMBED_NULL, &file, error) &&
          entry_shard_leaves(shard, parts, images, &side, &writer, lanes_most, roots, record, error);
     const long long written = entry_writer_ended(&writer, ok, error);
-    ok = ok && ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == whole), &side.member_bytes[0], error,
-                            ENGINE_ERROR_LOGIC);
-    if (made && (ok == 0))
+    ok = ok &&
+         ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == whole), &side.member_bytes[0], error,
+                      ENGINE_ERROR_LOGIC) &&
+         entry_set_root(roots, images, &record->root, error);
+    if (placed && (ok == 0))
     {
         (void)platform_file_removed(file.path);
     }
-    ok = ok && entry_set_root(roots, images, &record->root, error);
     record->parent_members = ok ? 1ULL : 0ULL;
     platform_cell_released(roots, platform_place_g_program_owner);
     platform_cell_released(parts, platform_place_g_program_owner);
