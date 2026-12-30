@@ -1,7 +1,7 @@
 # arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 #
-# SonarQube Cloud analysis. A person starts it by hand. Settings are in
+# SonarQube Cloud analysis. Each push to main starts it, and a person can start it by hand. Settings are in
 # sonar-project.properties.
 #
 # The scanner reads C through a compile database, which clangd_database.py writes. Without it the scanner skips
@@ -13,8 +13,9 @@
 
 name: sonarcloud
 
-# The scan starts by hand until the repository has sources and its project on SonarCloud.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
