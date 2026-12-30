@@ -65,6 +65,17 @@ The host build needs a C11 compiler, and the program links no C library. The dev
 
 The submodules are MMgr, embedded_types, export and base.
 
+### Platforms
+
+The workflow [binaries](https://github.com/dstroy0/arto/actions/workflows/binaries.yml) builds the host program on each of these systems. It then starts the program there, compresses a file, and writes that file again byte for byte.
+
+| system | processor |
+| --- | --- |
+| Linux | x86-64 |
+| Linux | ARM64 |
+| macOS | ARM64 |
+| Windows | x86-64 |
+
 ## In this repository
 
 - **The program** ([`ui/arto/`](ui/arto)). It holds the command line and the sieve of the noise catalog.
