@@ -1,5 +1,12 @@
 # Arto
 
+[![build](https://github.com/dstroy0/arto/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/dstroy0/arto/actions/workflows/build.yml)
+[![bounds](https://github.com/dstroy0/arto/actions/workflows/bounds.yml/badge.svg?branch=main)](https://github.com/dstroy0/arto/actions/workflows/bounds.yml)
+[![codeql](https://github.com/dstroy0/arto/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/dstroy0/arto/actions/workflows/codeql.yml)
+[![docs](https://github.com/dstroy0/arto/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/dstroy0/arto/actions/workflows/docs.yml)
+[![sonarcloud](https://github.com/dstroy0/arto/actions/workflows/sonarcloud.yml/badge.svg?branch=main)](https://github.com/dstroy0/arto/actions/workflows/sonarcloud.yml)
+[![quality gate](https://sonarcloud.io/api/project_badges/measure?project=dstroy0_arto&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=dstroy0_arto)
+
 Arto is a lossless compressor for scientific images and volumes. It compresses a source into its crystal, `.kcr`, and checks the crystal before it reports success.
 
 ```sh
