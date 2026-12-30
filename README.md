@@ -12,7 +12,7 @@ Keep the two files together. The crystal holds the samples, and the construction
 
 ## What it reads
 
-Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack`, FITS and Parquet. An npy file does not name its axes, and `-a zyx` names them. A TIFF of more than one sample at each point, as a color file is, gives each sample a plane of a c axis.
+Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack`, FITS and Parquet. An npy file does not name its axes, and `-a zyx` names them. A TIFF of more than one sample at each point, as a color file is, gives each sample a plane of a c axis. A TIFF sample holds 8, 16, 32 or 64 bits, and the file can take Predictor 2 or, for floating-point samples, Predictor 3.
 
 **Not every format comes back as a file yet.** Every crystal keeps each sample. The call `-d` also writes the source file again, byte for byte, for these formats:
 

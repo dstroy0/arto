@@ -5786,3 +5786,84 @@ byte. The list of this run's results is `build/entry_corpus_check/gdal/_.runs/20
 
 The seven zstd files of the entry above come back: `byte_zstd`, `gtiff_byte_ZSTD` in strips and in tiles, and
 `gtiff_rgbsmall_ZSTD` in four layouts. Status: measured.
+
+## TIFF samples of 64 bits, and Predictor 3 (R8)
+
+The TIFF reader takes a sample of 64 bits: an unsigned or a signed integer, or a float. Predictor 2 of libtiff
+4.7.0 takes samples of 8, 16, 32 and 64 bits (`tif_predict.c`, `PredictorSetup`). Its sum of 64 bits carries from
+each byte to the next, as at 16 and 32 bits. Status: read from the source.
+
+libtiff 4.7.0 takes Predictor 3 only where SampleFormat is 3, for samples of 16, 24, 32 or 64 bits
+(`PredictorSetup`). `fpDiff` and `fpAcc` work on one row at a time. `PredictorDecodeTile` steps through the rows of
+a chunk. These are the steps of `fpDiff`:
+
+1. It puts the bytes of each sample in planes. Plane 0 holds the high byte of each sample, whatever the order of the
+   host and of the file.
+2. It subtracts the byte `stride` before each byte from that byte. It starts at the end of the row. The `stride`
+   is SamplesPerPixel in a chunk of PlanarConfiguration 1, and 1 in a chunk of PlanarConfiguration 2.
+
+`fpAcc` adds forward and then takes the planes back to samples in the order of the host. Under Predictor 3, libtiff
+swaps no byte of a big-endian file: `tif_postdecode` is `_TIFFNoPostDecode`. Status: read from the source.
+
+arto refuses Predictor 3 where SampleFormat is not 3. The read undoes `fpDiff` in `tiff_chunk_turned`, through a row
+of the scratch. The bridge does `fpDiff` again in `tiff_stored_order` before the encoder, through that row. A worker
+of the shard has no row of the scratch. A chunk under Predictor 3 thus decodes on the main thread.
+
+`tiff_values_check` holds the read to tifffile itself. tifffile 2026.12.12 and imagecodecs 2026.11.11 write 28
+TIFFs, and tifffile writes the samples of each to a raw file. The check links neither. Each case reads, and its read
+must equal the raw samples. The bridge must write the file back byte for byte. A changed sample must give another
+file.
+
+The cases are float16, float32 and float64 under Predictor 3. Each is in strips, in tiles, big-endian, with three
+samples in a pixel side by side, and in planes. Then uint64, int64 and float64 come in strips, in both byte orders,
+and in zstd tiles. Last come uint64 and int64 under Predictor 2, in both byte orders.
+
+| run | checks | failed |
+|---|---:|---:|
+| `tiff_values_check` | 140 | 0 |
+| the planes of a sample taken low byte first, in the read | 125 | 30 |
+
+`entry_tiff_check` writes 99 TIFFs through tifffile and runs `arto` on each: `-k`, then `-t`, then `-d`. Each file
+must come back byte for byte. Where the gate refuses 64 bits, 96 of its checks fail.
+
+| run | checks | failed |
+|---|---:|---:|
+| `entry_tiff_check` | 396 | 0 |
+| the BitsPerSample gate with no 64 | 312 | 96 |
+
+`tiff_bridge_check` gives 311 checks, `tiff_shard_check` 557, `tiff_samples_check` 74 and `tiff_subfile_check` 11.
+`zarr_shard_check` gives 21, `parquet_shard_check` 86 and `entry_zarr_check` 90. No check fails. The analyzer finds
+0 in `tiff_page.c`, `tiff_bridge.c` and `tiff_shard.c`. Status: measured.
+
+The corpus check of `independent/gdal` reads 383 TIFFs. arto compresses 228, and each of the 228 comes back byte for
+byte. The list of this run's results is `build/entry_corpus_check/gdal/_.runs/20261230T004447Z.tsv`.
+
+| result | files |
+|---|---:|
+| back byte for byte | 228 |
+| compressed, with no bridge | 0 |
+| not compressed | 155 |
+
+Fifteen files come back that the entry above did not compress. Three are under Predictor 3:
+`gtiff_float32_LZW_predictor_3`, `gtiff_float32_lzw_predictor_3_big_endian` and `gtiff_float64_LZW_predictor_3`.
+Twelve hold samples of 64 bits, among them `uint64`, `int64`, `float64`, `nan64` and `dbl_min`. `cfloat64` holds
+samples of 128 bits, and arto refuses it. Status: measured.
+
+A run before this one, on the build of 64 bits alone, failed one file: `gtiff_uint16_little_endian_golden`. There,
+the platform did not place the pool of the program. The same file alone, and with the two other `gtiff_uint16_*`,
+comes back byte for byte. Status: measured.
+
+tifffile writes Deflate through libdeflate 1.26 at level 6. The zlib of its imagecodecs names itself 1.4. One image
+of 64 by 64 in strips of 16 rows comes under each predictor. Under no predictor it comes back. Under Predictor 2
+and 3 it keeps its source, as its chunks have no bridge.
+
+Neither zlib of this host writes any of the three again. libdeflate 1.26 writes each again at level 6. The writer of
+libdeflate stops at 1.8. Status: measured.
+
+tifffile writes images of 3,000 by 3,000 under Predictor 3, in float32 and in float64. Each comes in LZW strips and
+in big-endian zstd tiles of 256 by 256. Under `-M 50327272`, arto puts each into a shard as tiles. Each of the four
+passes `-t`, and `-d` gives it back byte for byte. Status: measured.
+
+A float32 array of 3,000 by 3,000 under Deflate passes a pool of 50,327,272 bytes. Its scan finds no bridge, and so
+it takes no grid. The ingest then needs two channels or more, and refuses the file: "not compressed (error type 1,
+part 0, site 2267, status 0)". The source stays. Status: measured.

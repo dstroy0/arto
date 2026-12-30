@@ -7979,3 +7979,80 @@ not compressed & 170 \\
 }
 
 The seven zstd files of the entry above come back: \texttt{byte\_\allowbreak{}zstd}, \texttt{gtiff\_\allowbreak{}byte\_\allowbreak{}ZSTD} in strips and in tiles, and \texttt{gtiff\_\allowbreak{}rgbsmall\_\allowbreak{}ZSTD} in four layouts. Status: measured.
+
+\section{\texorpdfstring{TIFF samples of 64 bits, and Predictor 3 (R8)}{TIFF samples of 64 bits, and Predictor 3 (R8)}}
+
+The TIFF reader takes a sample of 64 bits: an unsigned or a signed integer, or a float. Predictor 2 of libtiff 4.7.0 takes samples of 8, 16, 32 and 64 bits (\texttt{tif\_\allowbreak{}predict.\allowbreak{}c}, \texttt{Predictor\allowbreak{}Setup}). Its sum of 64 bits carries from each byte to the next, as at 16 and 32 bits. Status: read from the source.
+
+libtiff 4.7.0 takes Predictor 3 only where SampleFormat is 3, for samples of 16, 24, 32 or 64 bits (\texttt{Predictor\allowbreak{}Setup}). \texttt{fp\allowbreak{}Diff} and \texttt{fp\allowbreak{}Acc} work on one row at a time. \texttt{Predictor\allowbreak{}Decode\allowbreak{}Tile} steps through the rows of a chunk. These are the steps of \texttt{fp\allowbreak{}Diff}:
+
+\begin{enumerate}
+\item It puts the bytes of each sample in planes. Plane 0 holds the high byte of each sample, whatever the order of the host and of the file.
+\item It subtracts the byte \texttt{stride} before each byte from that byte. It starts at the end of the row. The \texttt{stride} is SamplesPerPixel in a chunk of PlanarConfiguration 1, and 1 in a chunk of PlanarConfiguration 2.
+\end{enumerate}
+
+\texttt{fp\allowbreak{}Acc} adds forward and then takes the planes back to samples in the order of the host. Under Predictor 3, libtiff swaps no byte of a big-endian file: \texttt{tif\_\allowbreak{}postdecode} is \texttt{\_\allowbreak{}TIFFNo\allowbreak{}Post\allowbreak{}Decode}. Status: read from the source.
+
+arto refuses Predictor 3 where SampleFormat is not 3. The read undoes \texttt{fp\allowbreak{}Diff} in \texttt{tiff\_\allowbreak{}chunk\_\allowbreak{}turned}, through a row of the scratch. The bridge does \texttt{fp\allowbreak{}Diff} again in \texttt{tiff\_\allowbreak{}stored\_\allowbreak{}order} before the encoder, through that row. A worker of the shard has no row of the scratch. A chunk under Predictor 3 thus decodes on the main thread.
+
+\texttt{tiff\_\allowbreak{}values\_\allowbreak{}check} holds the read to tifffile itself. tifffile 2026.12.12 and imagecodecs 2026.11.11 write 28 TIFFs, and tifffile writes the samples of each to a raw file. The check links neither. Each case reads, and its read must equal the raw samples. The bridge must write the file back byte for byte. A changed sample must give another file.
+
+The cases are float16, float32 and float64 under Predictor 3. Each is in strips, in tiles, big-endian, with three samples in a pixel side by side, and in planes. Then uint64, int64 and float64 come in strips, in both byte orders, and in zstd tiles. Last come uint64 and int64 under Predictor 2, in both byte orders.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.5473\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2263\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2263\linewidth-2\tabcolsep\relax}}
+\toprule
+run & checks & failed \\
+\midrule
+\endhead
+\texttt{tiff\_\allowbreak{}values\_\allowbreak{}check} & 140 & 0 \\
+the planes of a sample taken low byte first, in the read & 125 & 30 \\
+\bottomrule
+\end{longtable}
+}
+
+\texttt{entry\_\allowbreak{}tiff\_\allowbreak{}check} writes 99 TIFFs through tifffile and runs \texttt{arto} on each: \texttt{-\allowbreak{}k}, then \texttt{-\allowbreak{}t}, then \texttt{-\allowbreak{}d}. Each file must come back byte for byte. Where the gate refuses 64 bits, 96 of its checks fail.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.5161\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2419\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2419\linewidth-2\tabcolsep\relax}}
+\toprule
+run & checks & failed \\
+\midrule
+\endhead
+\texttt{entry\_\allowbreak{}tiff\_\allowbreak{}check} & 396 & 0 \\
+the BitsPerSample gate with no 64 & 312 & 96 \\
+\bottomrule
+\end{longtable}
+}
+
+\texttt{tiff\_\allowbreak{}bridge\_\allowbreak{}check} gives 311 checks, \texttt{tiff\_\allowbreak{}shard\_\allowbreak{}check} 557, \texttt{tiff\_\allowbreak{}samples\_\allowbreak{}check} 74 and \texttt{tiff\_\allowbreak{}subfile\_\allowbreak{}check} 11. \texttt{zarr\_\allowbreak{}shard\_\allowbreak{}check} gives 21, \texttt{parquet\_\allowbreak{}shard\_\allowbreak{}check} 86 and \texttt{entry\_\allowbreak{}zarr\_\allowbreak{}check} 90. No check fails. The analyzer finds 0 in \texttt{tiff\_\allowbreak{}page.\allowbreak{}c}, \texttt{tiff\_\allowbreak{}bridge.\allowbreak{}c} and \texttt{tiff\_\allowbreak{}shard.\allowbreak{}c}. Status: measured.
+
+The corpus check of \texttt{independent/\allowbreak{}gdal} reads 383 TIFFs. arto compresses 228, and each of the 228 comes back byte for byte. The list of this run's results is \texttt{build/\allowbreak{}entry\_\allowbreak{}corpus\_\allowbreak{}check/\allowbreak{}gdal/\allowbreak{}\_\allowbreak{}.\allowbreak{}runs/\allowbreak{}20261230T004447Z.\allowbreak{}tsv}.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.6433\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3567\linewidth-2\tabcolsep\relax}}
+\toprule
+result & files \\
+\midrule
+\endhead
+back byte for byte & 228 \\
+compressed, with no bridge & 0 \\
+not compressed & 155 \\
+\bottomrule
+\end{longtable}
+}
+
+Fifteen files come back that the entry above did not compress. Three are under Predictor 3: \texttt{gtiff\_\allowbreak{}float32\_\allowbreak{}LZW\_\allowbreak{}predictor\_\allowbreak{}3}, \texttt{gtiff\_\allowbreak{}float32\_\allowbreak{}lzw\_\allowbreak{}predictor\_\allowbreak{}3\_\allowbreak{}big\_\allowbreak{}endian} and \texttt{gtiff\_\allowbreak{}float64\_\allowbreak{}LZW\_\allowbreak{}predictor\_\allowbreak{}3}. Twelve hold samples of 64 bits, among them \texttt{uint64}, \texttt{int64}, \texttt{float64}, \texttt{nan64} and \texttt{dbl\_\allowbreak{}min}. \texttt{cfloat64} holds samples of 128 bits, and arto refuses it. Status: measured.
+
+A run before this one, on the build of 64 bits alone, failed one file: \texttt{gtiff\_\allowbreak{}uint16\_\allowbreak{}little\_\allowbreak{}endian\_\allowbreak{}golden}. There, the platform did not place the pool of the program. The same file alone, and with the two other \texttt{gtiff\_\allowbreak{}uint16\_\allowbreak{}*}, comes back byte for byte. Status: measured.
+
+tifffile writes Deflate through libdeflate 1.26 at level 6. The zlib of its imagecodecs names itself 1.4. One image of 64 by 64 in strips of 16 rows comes under each predictor. Under no predictor it comes back. Under Predictor 2 and 3 it keeps its source, as its chunks have no bridge.
+
+Neither zlib of this host writes any of the three again. libdeflate 1.26 writes each again at level 6. The writer of libdeflate stops at 1.8. Status: measured.
+
+tifffile writes images of 3,000 by 3,000 under Predictor 3, in float32 and in float64. Each comes in LZW strips and in big-endian zstd tiles of 256 by 256. Under \texttt{-\allowbreak{}M 50327272}, arto puts each into a shard as tiles. Each of the four passes \texttt{-\allowbreak{}t}, and \texttt{-\allowbreak{}d} gives it back byte for byte. Status: measured.
+
+A float32 array of 3,000 by 3,000 under Deflate passes a pool of 50,327,272 bytes. Its scan finds no bridge, and so it takes no grid. The ingest then needs two channels or more, and refuses the file: “not compressed (error type 1, part 0, site 2267, status 0)”. The source stays. Status: measured.
