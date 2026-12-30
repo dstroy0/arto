@@ -333,6 +333,11 @@ void engine_view_release(EngineView *view)
 int entry_view_opened(const char *crystal, EngineView *view, EngineSampleRecord *record, int *loaded,
                       EngineError *error)
 {
+    *loaded = 0;
+    if (view == EMBED_NULL)
+    {
+        return ENGINE_CHECK(0, crystal, error, ENGINE_ERROR_REQUEST);
+    }
     EMBED_CALL(memor.set, MemoriaCfg, .dst = view, .bytes = EMBED_SIZEOF(*view), .val = 0);
     EngineStream head;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &head, .bytes = EMBED_SIZEOF(head), .val = 0);

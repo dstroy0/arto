@@ -389,6 +389,9 @@ static void test_readers(void)
     NoiseField empty = {.samples = s_test.field, .frames = 0u, .rows = TEST_ROWS, .columns = TEST_COLUMNS};
     test_check(!noise_page_read(&empty, 0u, page, place) && (noise_field_level(&empty) == 0u),
                "an empty field has no page, and its level is 0");
+    // 2^31 frames of 2^31 rows of 4 columns are 2^64 samples, and the count wraps to 0
+    NoiseField wrapped = {.samples = s_test.field, .frames = 1u << 31u, .rows = 1u << 31u, .columns = 4u};
+    test_check(noise_field_level(&wrapped) == 0u, "a field whose count of samples wraps to 0 has the level 0");
     test_check(!noise_depth_read(&field, NOISE_AXES, 0u, values, place), "a depth of no axis is no read");
     test_check(!noise_page_read(&field, 0u, (unsigned short *)0, place), "a page with no room is no read");
 

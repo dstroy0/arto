@@ -27,6 +27,11 @@ unsigned short noise_field_level(const NoiseField *field)
         return 0u;
     }
     const unsigned long long samples = (unsigned long long)field->frames * field->rows * field->columns;
+    // the product of three counts of 32 bits can wrap to 0, and the mean divides by it
+    if (samples == 0ULL)
+    {
+        return 0u;
+    }
     unsigned long long sum = 0ULL;
     for (unsigned long long at = 0ULL; at < samples; at += 1ULL)
     {

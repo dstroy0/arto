@@ -21,6 +21,9 @@
 # embedded_types, because each one has its own repository and scan. The workflow also gives --merge with the database
 # of the build wrapper, and --out with the file that the scanner reads. The bounds check of utils/maint/source reads C
 # alone and gives --no-toolchain, which asks imp for no toolkit, and thus builds no imp.
+#
+# The analyzer of SonarQube skips an entry of CUDA. The workflow thus gives --cuda-as-cxx, and each .cu goes as C++ with
+# no body of a kernel.
 import argparse
 import json
 import os
@@ -190,6 +193,8 @@ def arguments():
                         help="a database of a build; its entries stay, and a translation unit it does not have gets one")
     parser.add_argument("--no-toolchain", action="store_true",
                         help="ask imp for no CUDA and no MSVC; a CUDA entry gets no toolkit, for a reader of C alone")
+    parser.add_argument("--cuda-as-cxx", action="store_true",
+                        help="give each .cu as C++, for a reader that has no CUDA")
     return parser.parse_args()
 
 
@@ -261,6 +266,8 @@ def main():
             type = "c++"
         elif path.endswith(".c") or (path in reached) or in_library(path):
             type = "c"
+        elif options.cuda_as_cxx:
+            type = "c++"
         else:
             type = "cuda"
         counts[type] += 1

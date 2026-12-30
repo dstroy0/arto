@@ -10,7 +10,6 @@ docs/javascript/arto.js	25
 docs/javascript/mathjax.js	1
 docs/stylesheets/arto.css	32
 repotools.toml	3
-sonar-project.properties	5
 utils/maint/claims/claim_check.py	28
 utils/maint/engine/prose_mine.sh	1
 utils/maint/engine/prose_swap.py	3
