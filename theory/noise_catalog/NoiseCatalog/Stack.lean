@@ -28,6 +28,8 @@ end tag.
 - `view_pop`: a pop of a write gives the view before it.
 - `shard_recovered`, `shard_pop`, `shard_injective`: the same for a shard with its head, which no push and no pop
   changes.
+- `latest_push`, `arranged_push`: a new construction set on top gives the container a new order, and no part moves.
+  `latest_recovered`, `latest_popped`: a push of it that stopped, or a pop of it, leaves the one before in force.
 - `folded`: the file folded to one frame of its bytes gives the same view as its writes in their order.
 -/
 
@@ -281,6 +283,43 @@ theorem shard_pop (head : List Nat) (s : List Frame) (f : Frame) (hf : f.Ok) :
 theorem shard_injective (head : List Nat) (s t : List Frame) (hs : ∀ f ∈ s, f.Ok) (ht : ∀ f ∈ t, f.Ok)
     (h : shard head s = shard head t) : s = t :=
   file_injective s t hs ht (List.append_cancel_left h)
+
+/-! ## The construction set on top
+
+The construction set names the parts of the container by their numbers, in the order that builds the parent. The last
+construction set of the stack holds. A new order is thus a push of one part, and no crystal moves. -/
+
+/-- The construction set that holds: the last of the stack. -/
+def latest (s : List Frame) : Option Frame := s.reverse.find? fun f => f.kind = Part.construction.word
+
+/-- The parts that `order` names, in its order. -/
+def arranged (s : List Frame) (order : List Nat) : List Frame := order.filterMap fun i => s[i]?
+
+theorem latest_push (s : List Frame) (f : Frame) (h : f.kind = Part.construction.word) : latest (s ++ [f]) = some f := by
+  simp [latest, h]
+
+theorem latest_beside (s : List Frame) (f : Frame) (h : f.kind ≠ Part.construction.word) :
+    latest (s ++ [f]) = latest s := by simp [latest, h]
+
+/-- A push moves no part that an order names. -/
+theorem arranged_push (s t : List Frame) (order : List Nat) (h : ∀ i ∈ order, i < s.length) :
+    arranged (s ++ t) order = arranged s order := by
+  induction order with
+  | nil => rfl
+  | cons i r ih =>
+    have hi : (s ++ t)[i]? = s[i]? := List.getElem?_append_left (h i (by simp))
+    simp only [arranged, List.filterMap_cons, hi] at ih ⊢
+    rw [ih fun j hj => h j (by simp [hj])]
+
+/-- A push of a new construction set that stopped at any byte leaves the one before it in force. -/
+theorem latest_recovered (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) (m : Nat)
+    (hm : m < (render f).length) : latest (parts head.length (shard head s ++ (render f).take m)) = latest s := by
+  rw [shard_recovered head s hs f hf m hm]
+
+/-- A pop of the new construction set puts the one before it in force again. -/
+theorem latest_popped (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) :
+    latest (parts head.length (pop (shard head (s ++ [f])))) = latest s := by
+  rw [shard_pop head s f hf, shard_parts head s hs]
 
 /-! ## Reads and writes of the parent -/
 
