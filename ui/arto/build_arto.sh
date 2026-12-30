@@ -71,8 +71,11 @@ MINGW* | MSYS* | CYGWIN*)
         -o "$OUT/$NAME.exe" "${SOURCES[@]}" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" || exit 1
     ;;
 *)
+    # each linker drops the parts that no call reaches, by a word of its own
+    UNREACHED=-Wl,--gc-sections
+    [ "$(uname -s)" = Darwin ] && UNREACHED=-Wl,-dead_strip
     cc "${FILE_DEFS_LTO_CC[@]}" "${PLATFORM_LINUX_WORDS[@]+"${PLATFORM_LINUX_WORDS[@]}"}" -std=c11 -O2 -Wall -Wextra \
-        -ffunction-sections -fdata-sections -Wl,--gc-sections "${EXACT_TYPES_FLAGS[@]}" "${INCLUDES[@]}" -I "$TOP" \
+        -ffunction-sections -fdata-sections "$UNREACHED" "${EXACT_TYPES_FLAGS[@]}" "${INCLUDES[@]}" -I "$TOP" \
         -o "$OUT/$NAME" "${SOURCES[@]}" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" || exit 1
     ;;
 esac
