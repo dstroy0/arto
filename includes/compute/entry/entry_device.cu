@@ -66,15 +66,20 @@ extern "C" int entry_device_room(unsigned long long bytes)
 // The staging region of the device is a cell of the host pool, and -M bounds that pool. Thus a budget that the program
 // names loses the staging region's bytes, and the crystals fit the host pool beside it. The budget loses them also
 // where no device answers. The device then starts on a worker, and the program reads its source at the same time.
+// A named budget that entry_device_budget keeps from the device goes to the host whole, and no device starts.
 //
 // The default host pool takes its pages only as the program touches them. A program that names no budget thus loses
 // none. Its budget is that of the device where one answers, and so the device starts before the call returns
 extern "C" unsigned long long entry_memory_budget(unsigned long long memory)
 {
-    const unsigned long long stage = platform_device_stage_held();
     const unsigned long long budget = (memory == 0ULL) ? (unsigned long long)PLATFORM_DEVICE_POOL_BYTES
-                                      : (memory > (stage + ENTRY_TILE_LANE_BYTES)) ? (memory - stage)
-                                                                                   : ENTRY_TILE_LANE_BYTES;
+                                                       : entry_device_budget(memory, platform_device_stage_held());
+    if (budget == 0ULL)
+    {
+        // a device that the program started before this call keeps its pool, and jobs still reach it
+        s_device_state = (s_device_state == ENTRY_DEVICE_UNSTARTED) ? ENTRY_DEVICE_KNOWN : s_device_state;
+        return memory;
+    }
     // The start of the device takes the pool, and so the declaration comes first. A pool that already holds its
     // memory keeps it, and the first job then refuses a crystal past it
     (void)platform_device_pool_declared(budget);

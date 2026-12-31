@@ -90,6 +90,7 @@ started noise_catalog_test bash "$CHECKS/instrument/noise_catalog/noise_catalog_
 started noise_periodic_test bash "$CHECKS/instrument/noise_catalog/noise_periodic_test.sh"
 started entry_names_check bash "$ENTRY/entry_names_check.sh"
 started rank_form_check bash "$ENTRY/rank_form_check.sh"
+started entry_budget_check bash "$ENTRY/entry_budget_check.sh"
 ended
 ARTO="$TOP/build/arto/arto"
 started entry_splice_check bash "$ENTRY/entry_splice_check.sh" "$ARTO" "$PYTHON"

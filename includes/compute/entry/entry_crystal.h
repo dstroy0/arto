@@ -232,11 +232,22 @@ extern "C"
     // gives 0
     int entry_device_room(unsigned long long bytes);
 
+    // The bytes of a named budget of `memory` that crystals take on the device, beside the `stage` bytes of its staging
+    // region. The answer is 0 where the region takes more than half of the budget, and the program then works on the
+    // host. A budget near the size of the region leaves tiles of a few lanes, each with a crystal of its own
+    static inline unsigned long long entry_device_budget(unsigned long long memory, unsigned long long stage)
+    {
+        return (stage <= (memory / 2ULL)) ? (memory - stage) : 0ULL;
+    }
+
     // The memory budget of a program's crystals from the `memory` bytes that it names, 0 where it names none. A
     // program that reaches a device declares the pool of the device at the budget, before the first job. The device
     // gives no page only when the program touches it. Thus a program that names no budget takes the default pool of
     // the device as its budget. A named budget loses the bytes of the device's staging region, which the host pool
-    // holds. A program with no part of the device gives `memory` back
+    // holds.
+    //
+    // A named budget too small for the device stays whole, and the program then reaches no device
+    // (entry_device_budget). A program with no part of the device gives `memory` back
     unsigned long long entry_memory_budget(unsigned long long memory);
 
     // The phases of the work on a crystal, each timed apart. No phase holds another. The phases are the side pass of a
