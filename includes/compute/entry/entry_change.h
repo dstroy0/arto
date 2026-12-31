@@ -68,9 +68,14 @@ extern "C"
     int entry_changes_walked(const char *shard, const EntryParts *parts, EntryChangeHeard each, void *context,
                              EngineSignum *last, EngineError *error);
 
-    // Every change of the shard put into the files that the bridge wrote under `folder`. `*changes` takes their count.
-    // With EMBED_NULL `folder` the call checks each signum and writes nothing. 1, or 0 with the error set
-    int entry_changes_filed(const char *shard, const char *folder, unsigned long long *changes, EngineError *error);
+    // Every change of the shard put into the files that the bridge wrote under `folder`, whose names are in `side`.
+    // With EMBED_NULL `folder` the call checks each signum and writes nothing. The caller removes the files where the
+    // call fails, as a file with some of its changes is no file of the parent. 1, or 0 with the error set
+    int entry_changes_filed(const char *shard, const EntryParts *parts, const EngineSideBytes *side, const char *folder,
+                            EngineError *error);
+
+    // the count of the changes of the shard, or 0 where its parts do not read
+    unsigned long long entry_changes_counted(const char *shard);
 
     // `change` with its `bytes` pushed on the shard that krep_shard_resumed opened. `last` holds the signum before it
     // and takes its own. 1, or 0 with the error set and `last` as it was

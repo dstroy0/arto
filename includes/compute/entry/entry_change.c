@@ -229,23 +229,25 @@ static int entry_change_filed(void *context, const EntryChange *change, const un
            entry_change_placed(path, change, bytes, filed->error);
 }
 
-int entry_changes_filed(const char *shard, const char *folder, unsigned long long *changes, EngineError *error)
+int entry_changes_filed(const char *shard, const EntryParts *parts, const EngineSideBytes *side, const char *folder,
+                        EngineError *error)
+{
+    EngineSignum last;
+    // a store has a file for each leaf, and any other parent is one file (entry_parent_listed)
+    const EntryChangeFolder filed = {folder, side, (parts->parent == KREP_PARENT_ZARR) ? side->leaves : 1ULL, error};
+    // Explicit cast gives the walk the context, which entry_change_filed reads alone
+    return entry_changes_walked(shard, parts, entry_change_filed, (void *)&filed, &last, error);
+}
+
+unsigned long long entry_changes_counted(const char *shard)
 {
     EntryParts parts;
-    EngineSideBytes side;
-    EngineSignum last;
-    *changes = 0ULL;
-    if (!entry_parts_read(shard, &parts, error))
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    if (!entry_parts_read(shard, &parts, &error))
     {
-        return 0;
+        return 0ULL;
     }
-    int ok = entry_parts_side(shard, &parts, &side, error);
-    // a store has a file for each leaf, and any other parent is one file (entry_parent_listed)
-    const EntryChangeFolder filed = {folder, &side, (parts.parent == KREP_PARENT_ZARR) ? side.leaves : 1ULL, error};
-    // Explicit cast gives the walk the context, which entry_change_filed reads alone
-    ok = ok && entry_changes_walked(shard, &parts, entry_change_filed, (void *)&filed, &last, error);
-    *changes = ok ? (parts.count - parts.set - 1ULL) : 0ULL;
-    krep_side_release(&side);
     entry_parts_given(&parts);
-    return ok;
+    return parts.count - parts.set - 1ULL;
 }

@@ -20,6 +20,9 @@
 // opens one of its files. With -W the folder takes writes, and each goes into the shard on top of its parts. A read
 // waits for its own bytes alone. On Linux alone, through FUSE (platform_mount.h).
 //
+// `arto --pack <in.ksh>...` compresses the files of a shard again, with the writes on top of it in them. The new
+// shard takes the place of the old one once it gives those files back.
+//
 // `arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>` runs the sieve of the set N*
 // over the source. It reports each term's bytes against kcr's crystal. It writes no file (arto_sieve.c). -P's goal
 // picks the readers that the sieve offers. An image that -M tiles goes through the sieve one tile at a time.
@@ -62,6 +65,7 @@ static const unsigned long long s_pool_bytes = 1ULL << 33;
 #define ARTO_SIEVE 5u
 #define ARTO_HELP 6u
 #define ARTO_VERSION 7u
+#define ARTO_PACK 8u
 
 // the revision of the tree that the build compiled, which build_arto.sh names
 #ifndef ARTO_REVISION
@@ -192,46 +196,51 @@ static void arto_text(int errors, const char *text)
 // the use of arto, on the error stream where `errors` is 1
 static void arto_usage(int errors)
 {
-    arto_text(errors,
-              "use: arto [-f] [-k] [-r] [-s] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>]\n"
-              "     [-P <goal,form,...>] <source>...\n"
-              "     a source is a file, or a folder that is one store, such as a zarr\n"
-              "     arto -d [-r] [-o <folder>] <in.kcr>...\n"
-              "     arto -t [-r] [--tsv] <in.kcr>...\n"
-              "     arto -l [-r] [--tsv] <in.kcr>...\n"
-              "     arto -h | --help, and arto -V | --version\n"
-              "     the crystal of a source takes its modify time and its mode, and -d gives them to each file\n"
-              "     it writes. A source goes once its crystal checks and the bridge writes it again byte for byte.\n"
-              "     A format with no bridge keeps its source, and -k keeps each source. -m and -n keep it too\n"
-              "     -r walks each folder that is no store for the sources that arto reads, or for the crystals\n"
-              "     (.kcr) and the shards (.ksh) under -d, -t and -l. -o takes one path and no -r\n"
-              "     -q writes no line of a path that passes, and -v adds the time of each path. A run of many\n"
-              "     paths ends with a line of its counts on the error stream. A run ends with 0 where each path\n"
-              "     passes, 1 where one fails, and 2 where arto cannot read the words\n"
-              "     --tsv writes -t and -l as a table: a line of names, then a line of fields for each path\n"
-              "     -T <threads> runs the work on that many threads at most\n"
-              "     arto -F <folder> [-W] [-o <cache>] <in.kcr>...\n"
-              "     arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>\n"
-              "     -N runs the sieve of the noise catalog over the source and writes no file. Under the size\n"
-              "     it offers each reader with a term, and under the encode or the decode only those that pay alone.\n"
-              "     An image that -M tiles runs the sieve over each tile, one tile in memory at a time\n"
-              "     -F mounts each parent at <folder>/<in.kcr>.parent, read only, and writes a parent into the\n"
-              "     cache (<folder>.cache where -o names none) as a reader opens one of its files; Linux alone\n"
-              "     -W lets the mount of one shard take writes: each goes into the shard as a part of its own, after\n"
-              "     the crystals, and -d, -t, -l and a later -F read the files with every write in them\n"
-              "     a FITS source of many images gives <source>.ksh, a shard, and -d, -t and -l take it\n"
-              "     a zarr store whose chunks are raw, zstd, zlib, gzip, or blosc of lz4 gives a shard too, and so\n"
-              "     does an N5 store whose blocks are raw, zlib or gzip. -d writes each file back\n"
-              "     -M is the bytes of arto's memory, the pool where none is named; a FITS or TIFF image whose\n"
-              "     crystal passes it goes into a shard as tiles, and -a names the axes of a TIFF's tiles\n"
-              "     -s writes a seal (.ksg) beside each file of the crystal; arto writes none without it\n"
-              "     -p with any run gives the milliseconds of each phase of the work after it\n"
-              "     -P names what the coder favors: one goal of size (the default), encode or decode, and the\n"
-              "     forms it may take, words, ranks, flat, bytes and raw (all where none is named). The size codes\n"
-              "     each form and keeps the least. The encode and the decode code the one form whose coder runs\n"
-              "     over the fewest lanes, and the words keep the tower's code. The flat, bytes and raw forms of\n"
-              "     the words code there only where the set names no words. The words stay where no form named\n"
-              "     holds\n");
+    arto_text(
+        errors,
+        "use: arto [-f] [-k] [-r] [-s] [-o <out.kcr>] [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>]\n"
+        "     [-P <goal,form,...>] <source>...\n"
+        "     a source is a file, or a folder that is one store, such as a zarr\n"
+        "     arto -d [-r] [-o <folder>] <in.kcr>...\n"
+        "     arto -t [-r] [--tsv] <in.kcr>...\n"
+        "     arto -l [-r] [--tsv] <in.kcr>...\n"
+        "     arto -h | --help, and arto -V | --version\n"
+        "     the crystal of a source takes its modify time and its mode, and -d gives them to each file\n"
+        "     it writes. A source goes once its crystal checks and the bridge writes it again byte for byte.\n"
+        "     A format with no bridge keeps its source, and -k keeps each source. -m and -n keep it too\n"
+        "     -r walks each folder that is no store for the sources that arto reads, or for the crystals\n"
+        "     (.kcr) and the shards (.ksh) under -d, -t and -l. -o takes one path and no -r\n"
+        "     -q writes no line of a path that passes, and -v adds the time of each path. A run of many\n"
+        "     paths ends with a line of its counts on the error stream. A run ends with 0 where each path\n"
+        "     passes, 1 where one fails, and 2 where arto cannot read the words\n"
+        "     --tsv writes -t and -l as a table: a line of names, then a line of fields for each path\n"
+        "     -T <threads> runs the work on that many threads at most\n"
+        "     arto -F <folder> [-W] [-o <cache>] <in.kcr>...\n"
+        "     arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>\n"
+        "     -N runs the sieve of the noise catalog over the source and writes no file. Under the size\n"
+        "     it offers each reader with a term, and under the encode or the decode only those that pay alone.\n"
+        "     An image that -M tiles runs the sieve over each tile, one tile in memory at a time\n"
+        "     -F mounts each parent at <folder>/<in.kcr>.parent, read only, and writes a parent into the\n"
+        "     cache (<folder>.cache where -o names none) as a reader opens one of its files; Linux alone\n"
+        "     arto --pack [-M <bytes>] [-a <axes>] [-P <goal>] <in.ksh>...\n"
+        "     --pack compresses the files of a shard with its writes in them, checks the result against them, and\n"
+        "     then puts it in the place of the shard. The -M and -a of the first compress give the same tiles. A\n"
+        "     shard whose files give no shard again stays as it is\n"
+        "     -W lets the mount of one shard take writes: each goes into the shard as a part of its own, after\n"
+        "     the crystals, and -d, -t, -l and a later -F read the files with every write in them\n"
+        "     a FITS source of many images gives <source>.ksh, a shard, and -d, -t and -l take it\n"
+        "     a zarr store whose chunks are raw, zstd, zlib, gzip, or blosc of lz4 gives a shard too, and so\n"
+        "     does an N5 store whose blocks are raw, zlib or gzip. -d writes each file back\n"
+        "     -M is the bytes of arto's memory, the pool where none is named; a FITS or TIFF image whose\n"
+        "     crystal passes it goes into a shard as tiles, and -a names the axes of a TIFF's tiles\n"
+        "     -s writes a seal (.ksg) beside each file of the crystal; arto writes none without it\n"
+        "     -p with any run gives the milliseconds of each phase of the work after it\n"
+        "     -P names what the coder favors: one goal of size (the default), encode or decode, and the\n"
+        "     forms it may take, words, ranks, flat, bytes and raw (all where none is named). The size codes\n"
+        "     each form and keeps the least. The encode and the decode code the one form whose coder runs\n"
+        "     over the fewest lanes, and the words keep the tower's code. The flat, bytes and raw forms of\n"
+        "     the words code there only where the set names no words. The words stay where no form named\n"
+        "     holds\n");
 }
 
 // The failure of one path: the path, what failed, and the engine's error, its type, its part, its site and the status
@@ -346,6 +355,10 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
         {
             args->mode = ARTO_LIST;
         }
+        else if (arto_same(word, "--pack"))
+        {
+            args->mode = ARTO_PACK;
+        }
         else if (arto_same(word, "-f"))
         {
             args->force = 1;
@@ -430,7 +443,7 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
     // side by side, and the sieve takes one. The sieve prices every form, and a form that -P names there changes
     // nothing. Only -t and -l write a table
     const int walked = (args->mode == ARTO_COMPRESS) || (args->mode == ARTO_DECOMPRESS) || (args->mode == ARTO_TEST) ||
-                       (args->mode == ARTO_LIST);
+                       (args->mode == ARTO_LIST) || (args->mode == ARTO_PACK);
     const int formless = (args->mode != ARTO_SIEVE) || (args->prefer.forms == 0u);
     const int one = (args->mode == ARTO_SIEVE) || ((args->out != EMBED_NULL) && (args->mode != ARTO_MOUNT));
     const int tabled = (args->tsv == 0) || (args->mode == ARTO_TEST) || (args->mode == ARTO_LIST);
@@ -1064,17 +1077,11 @@ static int arto_decompress(const ArtoArgs *args, const char *crystal)
             arto_failed(crystal, "its parent was not written from its crystals", &error);
             return 0;
         }
-        unsigned long long changes = 0ULL;
-        if (entry_changes_filed(crystal, folder, &changes, &error) == 0)
-        {
-            arto_failed(crystal, "the writes on top of its crystals did not go into its files", &error);
-            return 0;
-        }
         char said[ARTO_LINE_BYTES];
         VerbaLinea told = mmgr_line_over(said, EMBED_SIZEOF(said));
         mmgr_line_put(&told, folder);
         mmgr_line_put(&told, ": the parent written again from every crystal, checked against its CRC-32 and size");
-        arto_changes_said(&told, changes);
+        arto_changes_said(&told, entry_changes_counted(crystal));
         mmgr_line_ch(&told, '\n');
         arto_say(0, &told);
         arto_parent_restored(crystal, folder);
@@ -1139,11 +1146,9 @@ static int arto_test(const char *crystal, unsigned long long lanes_most)
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
     // a shard's crystals share one construction set, and so its check writes the parent again in memory too
     const int sharded = entry_is_shard(crystal);
-    unsigned long long changes = 0ULL;
     if (sharded)
     {
-        if ((entry_shard_filed(crystal, EMBED_NULL, EMBED_NULL, lanes_most, &record, &error) == 0) ||
-            (entry_changes_filed(crystal, EMBED_NULL, &changes, &error) == 0))
+        if (entry_shard_filed(crystal, EMBED_NULL, EMBED_NULL, lanes_most, &record, &error) == 0)
         {
             arto_failed(crystal, "did not verify against its seals and its parent", &error);
             return arto_test_failed(crystal);
@@ -1164,7 +1169,7 @@ static int arto_test(const char *crystal, unsigned long long lanes_most)
     entry_signum_text(&line, &root);
     if (s_arto_tsv == 0)
     {
-        arto_changes_said(&line, changes);
+        arto_changes_said(&line, sharded ? entry_changes_counted(crystal) : 0ULL);
     }
     mmgr_line_ch(&line, '\n');
     arto_say(0, &line);
@@ -1286,6 +1291,182 @@ static int arto_list(const char *crystal)
     mmgr_line_put(&line, crystal);
     mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t\t" : ": ");
     arto_crystal_said(&line, head.extent, bytes, &root);
+    arto_say(0, &line);
+    return 1;
+}
+
+// the folder of a pack beside its shard, which holds the files with every write in them, and the new shard beside it
+#define ARTO_PACK_FILES ".unpacked"
+#define ARTO_PACK_SHARD ".packing"
+
+// the path of the first file of a shard under the folder of its pack
+typedef struct
+{
+    const char *folder;
+    char path[ENTRY_PATH_CAPACITY];
+    unsigned long long files;
+    EngineError *error;
+} ArtoPackFile;
+
+static int arto_pack_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+{
+    ArtoPackFile *const file = (ArtoPackFile *)context;
+    (void)bytes;
+    file->files += 1ULL;
+    return (file->files != 1ULL) ||
+           entry_member_path(file->folder, name, name_length, file->path, EMBED_SIZEOF(file->path), file->error);
+}
+
+// the removal of the folder that the pack made, each file and each folder under it
+static int arto_pack_gone(ArtoWalk *walk, unsigned int event)
+{
+    if (event == ARTO_WALK_FILE)
+    {
+        (void)arto_file_gone(walk->path);
+    }
+    else if (event == ARTO_WALK_LEFT)
+    {
+        (void)platform_folder_removed(walk->path);
+    }
+    return 1;
+}
+
+static void arto_pack_cleared(const char *folder)
+{
+    // the walk holds a path's bytes, and so it takes a cell of the temporary tier for the call
+    ArtoWalk *const walk = (ArtoWalk *)platform_cell_cleared(1u, EMBED_SIZEOF(ArtoWalk), platform_place_g_program_owner,
+                                                             PLATFORM_TIER_TEMPORARY);
+    if ((walk != EMBED_NULL) && platform_folder_is(folder))
+    {
+        (void)arto_walked(walk, folder, arto_pack_gone, EMBED_NULL);
+        (void)platform_folder_removed(folder);
+    }
+    platform_cell_released(walk, platform_place_g_program_owner);
+}
+
+// The files of the shard compressed again with its writes in them. `folder` and `packed` are new paths beside the
+// shard. EMBED_NULL where the new shard is whole at `packed` and gave each file back, else the reason
+static const char *arto_pack_made(const ArtoArgs *args, const char *shard, const char *folder, const char *packed,
+                                  EngineError *error)
+{
+    EngineSampleRecord record;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &record, .bytes = EMBED_SIZEOF(record), .val = 0);
+    ArtoPackFile file;
+    file.folder = folder;
+    file.path[0] = '\0';
+    file.files = 0ULL;
+    file.error = error;
+    if ((entry_shard_filed(shard, folder, EMBED_NULL, args->memory / ENTRY_TILE_LANE_BYTES, &record, error) == 0) ||
+        (entry_parent_listed(shard, arto_pack_heard, &file, error) == 0))
+    {
+        return "its files did not come back with their writes";
+    }
+    // A store is the folder itself, and any other parent is its one file. The compress removes the files only after the
+    // new shard gave each of them back byte for byte
+    const char *const source = (entry_parent_format(folder) == KREP_PARENT_ZARR) ? folder : file.path;
+    ArtoArgs inner = *args;
+    inner.mode = ARTO_COMPRESS;
+    inner.out = packed;
+    inner.keep = 0;
+    inner.quiet = 1;
+    if (arto_compress(&inner, source) == 0)
+    {
+        return "its files with their writes did not compress";
+    }
+    if (entry_exists(source))
+    {
+        return "its files with their writes have no way back from a crystal";
+    }
+    return entry_is_shard(packed) ? EMBED_NULL
+                                  : "its files fit one crystal; the -M of the first compress gives a shard";
+}
+
+// The writes on top of the shard at `shard` packed into new crystals. The shard stays as it is until the new one
+// passes its checks, and one move then replaces it
+static int arto_pack(const ArtoArgs *args, const char *shard)
+{
+    char folder[ENTRY_PATH_CAPACITY];
+    char packed[ENTRY_PATH_CAPACITY];
+    char construction[ENTRY_PATH_CAPACITY];
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    long long lock = -1LL;
+    if ((entry_is_shard(shard) == 0) || (args->out != EMBED_NULL) || (args->sealed != 0))
+    {
+        arto_failed(shard, "--pack takes a shard (.ksh), with no -o and no -s", &error);
+        return 0;
+    }
+    if (!arto_suffixed(folder, EMBED_SIZEOF(folder), shard, ARTO_PACK_FILES) ||
+        !arto_suffixed(packed, EMBED_SIZEOF(packed), shard, ARTO_PACK_SHARD) || entry_exists(folder) ||
+        entry_exists(packed))
+    {
+        arto_failed(shard,
+                    "its path is too long, or a pack that stopped left " ARTO_PACK_FILES " or " ARTO_PACK_SHARD
+                    " beside it",
+                    &error);
+        return 0;
+    }
+    // no mount writes to the shard while the pack reads it
+    if (platform_file_locked(shard, &lock) == 0)
+    {
+        arto_failed(shard, "another program writes to it", &error);
+        return 0;
+    }
+    EntryParts parts;
+    int ok = entry_parts_read(shard, &parts, &error);
+    const unsigned long long changes = ok ? (parts.count - parts.set - 1ULL) : 0ULL;
+    if (ok)
+    {
+        entry_parts_given(&parts);
+    }
+    const char *why = ok ? EMBED_NULL : "its parts did not read";
+    unsigned long long before = 0ULL;
+    unsigned long long after = 0ULL;
+    if (ok && (changes != 0ULL))
+    {
+        why = arto_pack_made(args, shard, folder, packed, &error);
+        arto_stamped(shard, packed, 1);
+        (void)platform_file_size(shard, &before);
+        (void)platform_file_size(packed, &after);
+        why = ((why == EMBED_NULL) && (platform_file_placed(packed, shard) == 0))
+                  ? "the new shard did not take its place"
+                  : why;
+        ok = why == EMBED_NULL;
+        // a pack that failed leaves the shard alone beside its folder
+        if ((ok == 0) && entry_exists(packed))
+        {
+            (void)arto_file_gone(packed);
+        }
+        if ((ok == 0) && krep_construction_path(construction, EMBED_SIZEOF(construction), packed) &&
+            entry_exists(construction))
+        {
+            (void)arto_file_gone(construction);
+        }
+        arto_pack_cleared(folder);
+    }
+    platform_file_unlocked(lock);
+    if (ok == 0)
+    {
+        arto_failed(shard, why, &error);
+        return 0;
+    }
+    char text[ARTO_LINE_BYTES];
+    VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
+    mmgr_line_put(&line, shard);
+    if (changes == 0ULL)
+    {
+        mmgr_line_put(&line, ": no writes on top, and nothing to pack\n");
+    }
+    else
+    {
+        mmgr_line_put(&line, ": ");
+        mmgr_line_decimal(&line, changes, 1u);
+        mmgr_line_put(&line, " writes packed, ");
+        mmgr_line_decimal(&line, after, 1u);
+        mmgr_line_put(&line, " bytes of ");
+        mmgr_line_decimal(&line, before, 1u);
+        mmgr_line_put(&line, ", and each file came back byte for byte\n");
+    }
     arto_say(0, &line);
     return 1;
 }
@@ -1462,9 +1643,7 @@ static void arto_mount_bridged(ArtoMountCtx *ctx, unsigned long long crystal)
              arto_cached(ctx, named, folder, EMBED_SIZEOF(folder));
     if (ok && entry_is_shard(path))
     {
-        unsigned long long changes = 0ULL;
-        ok = entry_shard_filed(path, folder, &heard, ctx->lanes_most, &record, &error) &&
-             entry_changes_filed(path, folder, &changes, &error);
+        ok = entry_shard_filed(path, folder, &heard, ctx->lanes_most, &record, &error);
     }
     else if (ok)
     {
@@ -1942,6 +2121,7 @@ static void arto_path_run(ArtoRun *run, const char *path)
     const int ok = arto_crystal_missing(args, path)  ? 0
                    : (args->mode == ARTO_COMPRESS)   ? arto_compress(args, path)
                    : (args->mode == ARTO_DECOMPRESS) ? arto_decompress(args, path)
+                   : (args->mode == ARTO_PACK)       ? arto_pack(args, path)
                    : (args->mode == ARTO_TEST)       ? arto_test(path, lanes_most)
                                                      : arto_list(path);
     run->paths += 1ULL;

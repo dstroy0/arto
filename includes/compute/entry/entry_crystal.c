@@ -2823,11 +2823,12 @@ static int entry_zarr_member_filed(void *context, unsigned long long member, con
 // where `folder` is EMBED_NULL. Each crystal's image gives its chunks, and the files outside the chunks come last. The
 // answer is 1, or 0 with the error set. No file of a failed load stays. On a device the images load in batches under
 // `lanes_most`
-static int entry_zarr_shard_filed(const char *shard, const KrepShardPart *parts, unsigned long long images,
-                                  const EngineSideBytes *side, const char *folder, const EntryFileHeard *heard,
-                                  unsigned long long lanes_most, EngineSignum *roots, EngineSampleRecord *record,
-                                  EngineError *error)
+static int entry_zarr_shard_filed(const char *shard, const EntryParts *read, const EngineSideBytes *side,
+                                  const char *folder, const EntryFileHeard *heard, unsigned long long lanes_most,
+                                  EngineSignum *roots, EngineSampleRecord *record, EngineError *error)
 {
+    const KrepShardPart *const parts = read->parts;
+    const unsigned long long images = read->set;
     EntryZarrFolder store = {{folder, error, heard, 0ULL}, side, EMBED_NULL};
     const int to_file = folder != EMBED_NULL;
     // the marks of the files written end with this call: a cell of the temporary tier
@@ -2864,7 +2865,7 @@ static int entry_zarr_shard_filed(const char *shard, const KrepShardPart *parts,
     ok = ok &&
          ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == members), &writer, error,
                       ENGINE_ERROR_LOGIC) &&
-         entry_set_root(roots, images, &record->root, error);
+         entry_set_root(roots, images, &record->root, error) && entry_changes_filed(shard, read, side, folder, error);
     // only a file the load wrote goes on a failure, since a path that failed its checks may name another
     for (unsigned long long member = 0ULL; !ok && (store.written != EMBED_NULL) && (member < side->leaves);
          member += 1ULL)
@@ -2884,7 +2885,7 @@ int entry_shard_filed(const char *shard, const char *folder, const EntryFileHear
 {
     // The tags alone give the parts, and each part comes from the disk as the load reaches it. The crystals come first,
     // one for each image or tile in the parent's order, and the construction set after them. The changes after the set
-    // are entry_changes_filed's
+    // go into the files last (entry_change.h)
     EntryParts read;
     if (!entry_parts_read(shard, &read, error))
     {
@@ -2902,7 +2903,7 @@ int entry_shard_filed(const char *shard, const char *folder, const EntryFileHear
              entry_parts_side(shard, &read, &side, error);
     if (ok && (parent == KREP_PARENT_ZARR))
     {
-        ok = entry_zarr_shard_filed(shard, parts, images, &side, folder, heard, lanes_most, roots, record, error);
+        ok = entry_zarr_shard_filed(shard, &read, &side, folder, heard, lanes_most, roots, record, error);
         platform_cell_released(roots, platform_place_g_program_owner);
         platform_cell_released(parts, platform_place_g_program_owner);
         krep_side_release(&side);
@@ -2931,7 +2932,7 @@ int entry_shard_filed(const char *shard, const char *folder, const EntryFileHear
     ok = ok &&
          ENGINE_CHECK((written >= 0LL) && ((unsigned long long)written == whole), &side.member_bytes[0], error,
                       ENGINE_ERROR_LOGIC) &&
-         entry_set_root(roots, images, &record->root, error);
+         entry_set_root(roots, images, &record->root, error) && entry_changes_filed(shard, &read, &side, folder, error);
     if (placed && (ok == 0))
     {
         (void)platform_file_removed(file.path);

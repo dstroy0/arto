@@ -134,6 +134,53 @@ def zarr_made(folder):
     return path, ()
 
 
+def packed(kind, folder, words, source, shard):
+    """--pack on a copy of the shard: one whose files stay valid, then one that a write broke."""
+    copy = os.path.join(folder, "packed.ksh")
+    shutil.copyfile(shard, copy)
+    code, said = run("--pack", *words, copy)
+    check("%s: a pack of a shard with no writes leaves it alone" % kind, code == 0 and "nothing to pack" in said)
+    mount = Mount(copy, "-W")
+    names = sorted(files_of(mount.files))
+    if kind == "tiff":
+        # samples alone: the file stays a TIFF of the same form
+        with tifffile.TiffFile(source) as image:
+            place = image.pages[0].dataoffsets[3]
+        with open(os.path.join(mount.files, names[0]), "r+b") as file:
+            for at in range(40):
+                file.seek(place + at * 700)
+                file.write(b"\x05\x01" * 60)
+    else:
+        # one chunk takes the bytes of another: each stays a frame that the store can hold
+        chunks = [name for name in names if not os.path.basename(name).startswith(".z")]
+        shutil.copyfile(os.path.join(mount.files, chunks[0]), os.path.join(mount.files, chunks[-1]))
+    now = files_of(mount.files)
+    code, said = run("--pack", *words, copy)
+    check("%s: a pack waits for no mount, and says so" % kind, code != 0 and "another program" in said)
+    mount.ended()
+    code, said = run("--pack", *words, copy)
+    listed = run("-l", copy)[1]
+    check("%s: a pack puts the writes into new crystals" % kind, code == 0 and "a write on top" not in listed)
+    back = os.path.join(folder, "packed_back")
+    code, said = run("-d", "-o", back, copy)
+    check("%s: the packed shard gives the same files" % kind, code == 0 and files_of(back) == now)
+    check("%s: the pack leaves nothing beside the shard" % kind,
+          not [name for name in os.listdir(folder) if name.startswith("packed.ksh.") and not name.endswith((".mount", ".cache"))])
+
+    mount = Mount(copy, "-W")
+    target = os.path.join(mount.files, names[0])
+    with open(target, "r+b") as file:
+        file.write(b"no head of any format")
+    mount.ended()
+    with open(copy, "rb") as file:
+        kept = file.read()
+    code, said = run("--pack", *words, copy)
+    with open(copy, "rb") as file:
+        same = file.read() == kept
+    left = [name for name in os.listdir(folder) if name.startswith("packed.ksh.") and not name.endswith((".mount", ".cache"))]
+    check("%s: files that no crystal gives back stop the pack, and the shard stays" % kind, code != 0 and same and not left)
+
+
 shutil.rmtree(work, ignore_errors=True)
 for kind, made in (("tiff", tiff_made), ("zarr", zarr_made)):
     folder = os.path.join(work, kind)
@@ -150,6 +197,7 @@ for kind, made in (("tiff", tiff_made), ("zarr", zarr_made)):
     if crystals[8:12] != b"KSH\0":
         print(said)
         continue
+    packed(kind, folder, words, source, shard)
     plain = os.path.join(folder, "plain")
     code, said = run("-d", "-o", plain, shard)
     original = files_of(plain)
