@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 # The copies of a text whose bytes are the text's own length, each one kept to the room of the place it goes to.
 #
-# A copy here is memor.cpy, and its bytes count the text with cellul.len under the pool's whole size, POOL_BYTES.
+# A copy here is memor.cpy through EMBED_CALL. Its bytes count the text with cellul.len up to the text's own end,
+# PLATFORM_TEXT_TO_TERMINATOR.
 # That count has no bound but the text's own end. Thus such a copy is sound only where the place holds the text. The
 # length counts either in the copy's bytes or in a name that the function sets to it before.
 #
@@ -15,7 +16,7 @@
 # text up to the copy's end, its white space left out. A check that bounds a copy comes before it. Thus a change to that
 # text asks for a new read, as a change to the names does.
 #
-# The run ends with 1 in five cases. A copy has no row, or a bounded copy changed since its read. A row matches no
+# The run ends with 1 in six cases. No copy of any kind has the form that START reads. A copy has no row, or a bounded copy changed since its read. A row matches no
 # copy, or the unread pass their ceiling. Or clang reads a file with an error. --rows prints a row for each copy that
 # has none, to fill in and add.
 #
@@ -38,11 +39,11 @@ while (ROOT != os.path.dirname(ROOT)) and not os.path.isfile(os.path.join(ROOT, 
 TREES = ("includes",)
 READ = os.path.join(ROOT, "utils", "maint", "source", "bounds_read.tsv")
 DATABASE = os.path.join(ROOT, "build", "bounds", "compile_commands.json")
-START = re.compile(r"memor\.cpy\(\s*&\(MemoriaCfg\)\s*\{")
+START = re.compile(r"EMBED_CALL\(\s*memor\.cpy\s*,\s*MemoriaCfg\s*,")
 FIELD = re.compile(r"\.(dst|src|bytes)\s*=\s*")
-UNBOUNDED = re.compile(r"cellul\.len\(\s*&\(CatenaFinitaCfg\)\s*\{[^{}]*\.cap\s*=\s*POOL_BYTES")
-HEAD = re.compile(r"^(?:static |EMBED_INLINE )?(?:const )?[A-Za-z_][\w ]*?\**\s*\**(\w+)"
-                  r"\((?:const )?[\w ]+\*?\s*\w*\)\s*$", re.M)
+UNBOUNDED = re.compile(r"EMBED_CALL\(\s*cellul\.len\s*,[^;]*?\.cap\s*=\s*PLATFORM_TEXT_TO_TERMINATOR")
+# the head of a function, whose body opens on the next line
+HEAD = re.compile(r"^[A-Za-z_][\w *]*?(\w+)\([^;{}]*\)\s*\n\{", re.M)
 CEILING = re.compile(r"^# unread ceiling: (\d+)$")
 
 
@@ -52,12 +53,12 @@ def squash(text):
 
 
 def balanced(text, at):
-    """the text from `at`, just past an opening brace, to the brace that closes it"""
+    """the text from `at`, just past an opening parenthesis, to the one that closes it"""
     depth = 1
     for end in range(at, len(text)):
-        if text[end] == "{":
+        if text[end] == "(":
             depth += 1
-        elif text[end] == "}":
+        elif text[end] == ")":
             depth -= 1
             if depth == 0:
                 return text[at:end]
@@ -108,6 +109,7 @@ def unbounded(bytes_text, body):
 def candidates():
     """each copy whose bytes count a text without bound: its file, line, function, place, text and order in it"""
     found = []
+    copies = 0
     for tree in TREES:
         for folder, folders, names in os.walk(os.path.join(ROOT, tree)):
             folders.sort()
@@ -118,6 +120,7 @@ def candidates():
                 text = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read()
                 seen = {}
                 for match in START.finditer(text):
+                    copies += 1
                     copy = fields(balanced(text, match.end()))
                     if not {"dst", "src", "bytes"} <= set(copy):
                         continue
@@ -132,6 +135,8 @@ def candidates():
                     digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
                     found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
                                   "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest})
+    if copies == 0:
+        raise SystemExit("bounds_check: no memor.cpy in %s has the form that this check reads" % ", ".join(TREES))
     return found
 
 

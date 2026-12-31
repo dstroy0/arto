@@ -3,3 +3,8 @@
 # the verdict, bounded or unread. Last come the digest of the text that a bounded read rests on, and why.
 # unread ceiling: 0
 
+includes/compute/entry/entry_files.c	entry_directories_make	walk	path	1	bounded	044673ec537b1392	the cell is taken at the length of the path and 1 byte, just before the copy
+includes/compute/entry/entry_files.c	entry_directories_remove	walk	path	1	bounded	b2c3f6b2b83354fa	the cell is taken at the length of the path and 1 byte, just before the copy
+includes/compute/entry/entry_files.c	engine_source_prefetch	at->path	source	1	bounded	183e7f3f99ac1944	a source whose length is not below the bytes of at->path ends the call with an error first
+includes/compute/entry/entry_listing.c	entry_listing_named	copy	stem	1	bounded	0d8ddf255c50a934	the cell is taken at the size that the copy takes, just before it
+includes/compute/entry/entry_source.c	entry_source_type	cached_path	path	1	bounded	0f1dbd2e05f0fcac	the copy runs only where the length of the path is below the bytes of cached_path
