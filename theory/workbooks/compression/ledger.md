@@ -5994,3 +5994,216 @@ failure. Status: measured.
 The corpus run again, with WSL idle and the new check, gives 383 files, 228 compressed and 228 back byte for byte,
 with 0 failed. The counts equal those before, and so the new release brings back no more file of GDAL. The list of this run's
 results is `build/entry_corpus_check/gdal/_.runs/20261230T034634Z.tsv`. Status: measured.
+
+## A writer of each release of libdeflate at each level (R8)
+
+`deflate_libdeflate.c` takes three more numbers of a release. Number 3 names 1.9 to 1.18 at levels 1 to 9, and 1.9
+to 1.15 at levels 10 to 12. Number 4 names 1.16 at levels 10 to 12, and number 5 names 1.17 and 1.18 there. Number 2,
+1.19 to 1.26, now has levels 1 to 12. The writer follows `deflate_compress.c` of the tags 1.9, 1.15, 1.16, 1.17,
+1.18, 1.19 and 1.26. The sources of 1.16 and 1.17 come from their tags on GitHub.
+
+| levels | releases | the rules that the writer follows |
+|---|---|---|
+| 1 | 1.9 to 1.26 | the fastest parse: a hash table of order 15 with 2 places a bucket, matches of 4 bytes at least, and a block of 65,535 bytes or 8,192 matches with no split |
+| 2 to 9 | 1.9 to 1.18 | the parses of 1.19, a code of no symbol with lengths of 0, and a least match length from the literals of a block of less than 512 bytes |
+| 10 to 12 | 1.9 to 1.15 | depths 35, 70 and 150, nice lengths 75, 150 and 258, and 2, 3 and 4 passes in full |
+| 10 to 12 | 1.16 | depths 35, 100 and 300, and 2, 4 and 10 passes at most. A pass must lower the true cost by 32, 16 or 1 bits. Literals alone win where they cost less, and keep the frequencies of the last path |
+| 10 to 12 | 1.17 and 1.18 | as 1.16, but literals alone take their own frequencies |
+| 10 to 12 | 1.19 to 1.26 | as 1.17, and a block of 1,000 or 10,000 bytes at most at levels 11 and 12 also takes the path of the static codes |
+
+From 1.9 on, levels 10 to 12 count costs in sixteenths of a bit. The first costs of a block come from a table of the
+literals in use and the share of matches. The costs of a later block blend into these by the change of the
+observations, and from 1.16 on a large change takes the table alone. A change ends a block at the check before it, and
+the cache keeps the places past that check for the next block. After a block of literals alone, from 1.16 on, no
+match counts as an observation.
+
+The binary trees of `bt_matchfinder.h` find the same matches from 1.8 to 1.26. `matchfinder_common.h` changes only
+in speed. The tables of the default costs are the same in 1.9, 1.15 and 1.26. Status: read from the source.
+
+`deflate_libdeflate_found` tries 1.9 at levels 1 to 12, then 1.16 and 1.17 at levels 10 to 12. The encode refuses
+1.16 and 1.17 below level 10. The vector script gives every library each level from 1 to 12, under the number of its
+group at that level. `entry_tiff_files.py` writes `uint16` at each level from 1 to 12, in one strip and in strips of
+8 rows, and each file must come back byte for byte.
+
+`libdeflate_check_all_wsl.sh` runs `deflate_libdeflate_check` with the writer of `deps/export` against the builds of
+1.0, 1.1, 1.2, 1.3, 1.5 and 1.6 to 1.26. The vectors are 73 inputs, with a zlib stream and a raw stream from each
+library at each level from 1 to 12. The writer writes every stream again byte for byte and finds a recipe for every
+zlib stream: 168 checks, 0 failed. `libdeflate_groups_differ.py` counts the streams where a group and the group
+after it differ, at the same input, level and raw flag:
+
+| groups | levels | streams that differ |
+|---|---|---|
+| 1.9 to 1.15 and 1.16 | 10 to 12 | 98 of 438 |
+| 1.16 and 1.17 to 1.18 | 10 to 12 | 66 of 438 |
+| 1.17 to 1.18 and 1.19 to 1.26 | 10 to 12 | 224 of 438 |
+| 1.9 to 1.18 and 1.19 to 1.26 | 1 to 12 | 694 of 1752 |
+| 1.0 to 1.8 and 1.9 to 1.18 | 1 to 12 | 912 of 1752 |
+
+Each group is a writer of its own, and no two merge. Status: measured.
+
+## A crystal coded in two passes over bands, in a pool of its window (R3)
+
+The pool of arto is `1ULL << 33` where no `-M` names one (`ui/arto/arto.c`). The same number is the budget, and the
+budget over `ENTRY_TILE_LANE_BYTES` is the most lanes of one crystal. Thus the partition follows the pool, and a machine
+with less than 8 GiB of memory and no paging cannot open the pool.
+
+A grid of tiles makes the crystal larger on every file of the ledger. B05_raw.tif is 40,350,059 bytes whole and
+41,036,890 in tiles. mosaic.tif is 98,581,326 whole, and 99,918,498 or 101,581,022 in tiles. Each tile is a crystal of
+its own, with its own edges and a new model.
+
+The tower lifts each floor one axis at a time, t, z, y, then x, and each step reads along its own axis alone
+(`tower_host.c`, `tower_lifting.h`). A band of whole rows thus needs no halo in x.
+
+In y the predict reads row 2j + 2
+and the update reads the high j - 1, one row past the edge of the band at each floor. The reach doubles at each
+floor, and a halo of about 2^(F+1) rows thus holds it over F floors. The x steps of the halo rows read no other row.
+Only the outer halo rows take the clamp at the edge, and the pass drops them. The rows of the band then hold the
+coefficients of the whole lift.
+
+kcr codes the root first, then each floor from the coarsest, each subband whole in the order of its rows
+(`kcr_context.c`). A floor of more than 65,536 values goes in strips of columns, a wave down the rows
+(`kcr_strip.h`). The contexts of a value read west, west2, north, north-west, north-east and north2 of its own
+subband. They also read the value before it in t, its parent on the floor above, and the lattice before. Each plane has one model,
+which its head starts and each later floor shares. The stream opens with the length of each segment
+(`compression_context.c`).
+
+The root needs every band, and so the code cannot start while the lift moves. Two passes give the same stream:
+
+1. The lift pass moves over bands with their halo. It writes the coefficients of each subband to the disk, in the
+   order of its rows. The memory holds one band and its halo.
+2. The code pass reads the subbands back, coarse floor first. The memory holds the model, three rows of each
+   subband and one row of the parent. It also holds the rows of the wave of strips. The lengths of the segments go to the front
+   after the last segment.
+
+The model then reads the same values with the same contexts in the same order, and so the crystal is the same, byte
+for byte. The memory follows the width, the floors and the strips, and not the area of the image. The pool is that
+memory and the fixed parts: the regions of MMgr, the output line, the movable tier and the construction set.
+
+The other parts of the encode read the lanes in the same way (`entry_listing.c`):
+
+- The forms. The encode codes the lanes in the tower form, then the flat form, the byte form and the raw form, and
+  keeps the least. A call with no cells counts the bytes of each form and keeps no stream. `entry_iapx_written` then
+  writes the form that the count chose.
+
+  The flat form is the walk of kcr with no floor, and so it moves over the rows
+  with three rows in memory. The byte form codes blocks of `COMPRESSION_BYTES_BLOCK`, each with a model of its own,
+  and so it moves over the blocks. The raw form is the bytes of the lanes. The count is thus the scan of each form, and
+  the write is a pass of the form that won.
+- The ranks. The encode sorts a key of every element, counts the distinct keys, and keeps them where they are no more
+  than `KREP_RANKS_MOST`, 65,536. The sort of the whole set takes memory of the area of the image.
+
+  A scan sorts the keys of each band and merges them into the distinct keys before it. That scan holds no more than
+  the band and 65,536 keys. It stops its keys at 65,536 and counts on, as the sort does now. The rank of each element is then a binary search of
+  the kept keys in the code pass.
+- The read back. The decode is the mirror of the encode. The subbands come back coarse floor first, and the lower
+  takes each floor back one axis at a time. A decode pass to the disk and a lower over bands with the same halo
+  rebuild the rows. Each row then goes against the row of the source.
+
+Status: read from the source.
+
+The tower reaches the top floor, where every extent is 1, and a halo of the whole lift would thus span the whole
+image. `build/band_lift/band_lift_check.c` therefore lifts k floors in bands, and then the low band of those floors
+apart. It calls `tower_host_lift_by` of base, and so no second transform exists.
+
+A band is 16 times 2^k rows, and it starts and ends on a multiple of 2^k. Its rows go out with a halo above and
+below, and the start goes down to a multiple of 2^k. A search by halves finds the least halo where every band gives
+every subband and the low band of the whole lift of k floors.
+
+The check then puts the low band of k floors, lifted apart, back into the lift of k floors. It holds the whole equal
+to the lift of all floors. The sample is page 0 of B05.tif, 5,490 x 5,490, 13
+floors:
+
+| floors k | least halo, rows | low band apart gives the whole lift |
+|---|---|---|
+| 1 | 1 | yes |
+| 2 | 5 | yes |
+| 3 | 9 | yes |
+| 4 | 17 | yes |
+| 5 | 33 | yes |
+| 6 | 65 | yes |
+
+At each least halo, one row less makes a band differ. From k = 2 the halo is 2^k + 1 rows, half of the bound above.
+The lift thus goes in stages. A stage lifts k floors over bands of rows with a halo of 2^k + 1 rows. Its low band, 4^k
+times smaller, is the image of the next stage.
+
+13 checks, 0 failed, 65 s, a peak of 338,816 KB. The
+peak is the two lattices of the whole image that the check holds against the bands. Status: measured.
+
+The lift's band ends at its halo, and its start goes down to a multiple of 2^k. The least halo above thus holds at the
+end of a band exactly. The lower takes the rows of each subband of a band from the lift of k floors, with a halo on
+each side. It lowers k floors with `tower_host_lower_by`. Each row of the band must give the samples of the source.
+
+The band of the lower starts and ends on a multiple of 2^k, and so its halo goes in steps of 2^k rows. A halo of 0
+fails at every k from 1 to 6. A halo of 1 row, which the steps take to 2^k rows on each side, gives every sample of
+every band. The lower thus needs no more than one step of 2^k rows on each side. A finer halo needs a band that does
+not end on a multiple of 2^k, and this check does not try one.
+
+19 checks, 0 failed, 197 s, a peak of 360,320 KB.
+Status: measured.
+
+The cost of the tiles, again at 75b7b3d, in a clone of arto on the ext4 file system of WSL. B05.tif is 47,586,267
+bytes. Each run codes it with `-k`, then `-t` tests the crystal:
+
+| run | crystal | `.kcs` | total | s | peak KB | `-t` |
+|---|---|---|---|---|---|---|
+| whole, `-M 536870912` | 23,992,231 | 3,179 | 23,995,410 | 182.51 | 371,040 | every root verifies |
+| grid, `-M 33554432` | 24,098,951 | | 24,098,951 | 329.26 | 50,260 | every root verifies |
+
+The grid is a shard, and it holds its construction set. The tiles cost 103,541 bytes, 0.43%, and the whole crystal
+is the smaller. The 675,558 bytes above are not the cost at this commit. The whole crystal takes a peak of 371,040 KB,
+and the two passes hold the values of the window of the code. Status: measured.
+
+The lift pass in stages, to a file (`build/two_pass/two_pass_lift.c`, in the clone on ext4). A stage lifts k floors
+over bands of 16 x 2^k rows, with a halo of 2^k + 1 rows on each side. Each band writes the rows of each subband that
+it owns to the file of the lattice, at the place of the whole lift.
+
+It writes its rows of the low band to a low file,
+and the next stage reads that file as its image. The stage whose rows fit in one window lifts its image whole, over
+the floors that remain. The run of "whole" lifts page 0 of B05 in one lattice and writes the same file. `cmp` holds
+each staged file against it:
+
+| floors a stage | stages | s | peak KB | file |
+|---|---|---|---|---|
+| whole | 1 | 1.54 | 177,280 | |
+| 1 | 9 | 1.49 | 1,280 | the same |
+| 2 | 5 | 1.37 | 2,432 | the same |
+| 3 | 3 | 1.39 | 4,992 | the same |
+| 4 | 3 | 1.43 | 9,856 | the same |
+| 5 | 2 | 1.54 | 19,712 | the same |
+| 6 | 2 | 1.63 | 39,296 | the same |
+
+The halos read again cost no time that the run shows. The peak goes with the window, 16 x 2^k + 3 x 2^k + 2 rows of
+5,490 ints, and not with the image. Status: measured.
+
+The code pass by rows (`build/two_pass/two_pass_code.c`, with base's coder in the clone on ext4). The strip reads each
+neighbor through the rows of its row. These are the row itself, north, north2, before, its parent's row and the row
+of the lattice coded before. Those rows come from the lattice, or from a window.
+
+The window holds a ring of rows for each band of the floor that the coder codes, and a ring of its parent's rows. A
+band's ring holds the rows of its strips at one round, and the two rows above them. Its rows are the rounds between
+its first strip and its last, and 3. Before each round the grantor reads the rows that the round reaches. The heads
+read one small lattice, the rows and the columns that the bands above the large floors reach.
+
+The stream of the whole lattice of page 0 of B05, before the change of the coder,
+is the reference: 23,992,067 bytes, 26.68 s, a peak of 229,376 KB.
+
+| run | processors | s | peak KB | stream |
+|---|---|---|---|---|
+| by rows | machine's | 55.73 | 113,408 | the same |
+| by rows | 64 | 70.45 | 113,532 | the same |
+| by rows | 16 | 32.90 | 113,664 | the same |
+| by rows | 3 | 32.73 | 113,792 | the same |
+
+The load of the machine ran from 17 to 57 in these runs, and so the times hold no weight. The peak is now the room of
+the code, 2 bytes a value, and the stream. A window takes no room of the lattice, and the room of the code is next.
+Status: measured.
+
+One run of the whole lattice after the change of the coder gave 23,992,073 bytes. Its stream ended at 16:34, and the
+machine stopped at 17:58, and so the stop did not cause it. 23 runs since gave the reference.
+The whole lattice ran 5 times, 3 of them with 64 workers, and the window 4 times. The first 1,024 rows of B05 ran 14
+times, with 1 to 64 processors.
+
+In the one stream, strip 0 of each of the three bands of floor 1 is the same, and each of the
+other 126 strips of floor 1 differs. Strip 0 reads the shared model, and so the shared model is the same. Each other
+strip takes the shared model and the model of the strip to its left at its first round. A count of the jobs that ended
+before each drain ended found no drain early in 8 runs. Status: measured, and the cause is open.

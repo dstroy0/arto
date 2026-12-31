@@ -6,8 +6,8 @@
 #
 # Each sample type from 8 to 64 bits goes into a file of each layout: strips, tiles, and strips of the other byte
 # order. Each type also goes under LZW, PackBits, zstd and Deflate, and each integer type under LZW and Deflate with
-# Predictor 2. One type goes under Deflate at each level from 2 to 9. The file
-# files.txt names each file with what arto must do with it. The word bridge means that the file must come back byte
+# Predictor 2. One type goes under Deflate at each level from 1 to 12. The file files.txt names each file with what
+# arto must do with it. The word bridge means that the file must come back byte
 # for byte. The chunks come from the imagecodecs that tifffile calls, outside this tree.
 import os
 import sys
@@ -72,15 +72,12 @@ for dtype in TYPES:
                 compression="lzw", predictor=3)
         written(kind + "_predictor3_planes", np.stack([data] * 3), photometric="minisblack",
                 planarconfig="separate", rowsperstrip=8, compression="lzw", predictor=3)
-# each level of libdeflate from 2 to 9: greedy, lazy and lazy2, in one strip of the whole image and in strips of 8 rows
-for level in range(2, 10):
+# each level of libdeflate from 1 to 12: fastest, greedy, lazy, lazy2 and near-optimal, in one strip of the whole
+# image and in strips of 8 rows
+for level in range(1, 13):
     written("uint16_deflate_level%d" % level, field(np.uint16, (300, 200)), compression="deflate",
             compressionargs={"level": level})
     written("uint16_deflate_level%d_strips" % level, field(np.uint16), rowsperstrip=8, compression="deflate",
-            compressionargs={"level": level})
-# the levels of libdeflate 1.26 that arto does not write: level 1, and the near-optimal levels 10 to 12
-for level in (1, 10, 11, 12):
-    written("uint16_deflate_level%d" % level, field(np.uint16, (300, 200)), "none", compression="deflate",
             compressionargs={"level": level})
 # three samples a pixel, in one plane and in three
 written("uint64_rgb", np.stack([field(np.uint64)] * 3, axis=-1), photometric="rgb", rowsperstrip=8)
