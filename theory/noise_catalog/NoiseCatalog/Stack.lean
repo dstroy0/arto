@@ -11,23 +11,26 @@ how to build the parent again. The noise floor is the stochastic noise alone, si
 code each deterministic part.
 
 A shard is a head and then a stack of frames, one for each part. Each write to the parent through the mount is one frame
-more. A frame is a tag, the body, and the same tag again. A tag is the kind and the count of the body's bytes, 8 bytes
-each, the low byte first.
+more. A frame is a tag, the body, and the same tag again. A tag has three words of 8
+bytes, the low byte first. They are the kind, the count of the body's bytes, and the place of the frame in the file.
 
 The first tag lets a reader walk the shard from its head. The second lets it find the top from its end. The shard has no
-end tag.
+end tag. A body can hold any bytes, a whole shard among them. The place tells a frame of the shard from a frame of a
+shard inside it. The theorems hold for a shard of less than 2^64 bytes.
 
-- `top_push`, `pop_push`: the top of a file after a push is the frame that the push put. A pop then gives the file as it
-  was before the push, byte for byte.
-- `push_keeps`: a push changes no byte before it.
-- `recovered`: a file whose last push stopped at any byte gives every frame before that push, and no other.
-- `walked`: the walk of a whole file gives its frames in their order. `file_injective`: two stacks have two files.
+- `top_push`, `shard_pop`: the top of a shard after a push is the frame that the push put. A pop then gives the shard as
+  it was before the push, byte for byte. `push_keeps`: a push changes no byte before it.
+- `inner_refused`: the reader from the end takes no frame that names another place than its own. A push that stopped
+  after a frame of an inner shard thus has no top, and the reader walks from the head.
+- `shard_recovered`: by that walk, a shard whose last push stopped at any byte gives every part before that push, and no
+  other. `shard_parts`: the walk of a whole shard gives its parts in their order. `shard_injective`: two stacks have two
+  files.
+- `inForce_push`, `inForce_broken`: a construction set counts where each part that it names lies before it. Otherwise the
+  one before it stays in force.
 - `read_written`, `read_beside`: a read gives the bytes of the last write at its place. At each other place it gives what
   was there before.
 - `gap_zero`: a place that a write past the end leaves behind reads as 0.
 - `view_pop`: a pop of a write gives the view before it.
-- `shard_recovered`, `shard_pop`, `shard_injective`: the same for a shard with its head, which no push and no pop
-  changes.
 - `latest_push`, `arranged_push`: a new construction set on top gives the container a new order, and no part moves.
   `latest_recovered`, `latest_popped`: a push of it that stopped, or a pop of it, leaves the one before in force.
 - `folded`: the file folded to one frame of its bytes gives the same view as its writes in their order.
@@ -73,159 +76,184 @@ deriving DecidableEq
 /-- A frame whose words fit the 8 bytes of a tag. -/
 def Frame.Ok (f : Frame) : Prop := f.kind < 256 ^ 8 ∧ f.body.length < 256 ^ 8
 
-def tag (f : Frame) : List Nat := le 8 f.kind ++ le 8 f.body.length
+/-- The tag of a frame that starts at place `p` of its file. -/
+def tag (p : Nat) (f : Frame) : List Nat := le 8 f.kind ++ (le 8 f.body.length ++ le 8 p)
 
-theorem tag_length (f : Frame) : (tag f).length = 16 := by simp [tag, le_length]
+theorem tag_length (p : Nat) (f : Frame) : (tag p f).length = 24 := by simp [tag, le_length]
 
-def render (f : Frame) : List Nat := tag f ++ (f.body ++ tag f)
+def render (p : Nat) (f : Frame) : List Nat := tag p f ++ (f.body ++ tag p f)
 
-theorem render_length (f : Frame) : (render f).length = 32 + f.body.length := by
+theorem render_length (p : Nat) (f : Frame) : (render p f).length = 48 + f.body.length := by
   simp [render, tag_length]; omega
 
-/-- The bytes of a stack, its bottom first. -/
-def file (s : List Frame) : List Nat := s.flatMap render
+/-- The bytes of a stack that starts at place `p`, its bottom first. -/
+def stack : Nat → List Frame → List Nat
+  | _, [] => []
+  | p, f :: s => render p f ++ stack (p + (48 + f.body.length)) s
 
-/-- A push appends the frame. -/
-def push (b : List Nat) (f : Frame) : List Nat := b ++ render f
+theorem stack_append (p : Nat) (s r : List Frame) :
+    stack p (s ++ r) = stack p s ++ stack (p + (stack p s).length) r := by
+  induction s generalizing p with
+  | nil => simp [stack]
+  | cons f s ih =>
+    simp only [List.cons_append, stack, ih, List.append_assoc, List.length_append, render_length]
+    rw [show p + (48 + f.body.length + (stack (p + (48 + f.body.length)) s).length)
+      = p + (48 + f.body.length) + (stack (p + (48 + f.body.length)) s).length by omega]
 
-theorem file_push (s : List Frame) (f : Frame) : file (s ++ [f]) = push (file s) f := by
-  simp [file, push]
+/-- A push appends the frame, with the place that it starts at. -/
+def push (b : List Nat) (f : Frame) : List Nat := b ++ render b.length f
 
 /-- A push changes no byte before it. -/
 theorem push_keeps (b : List Nat) (f : Frame) : (push b f).take b.length = b := by
   simp [push]
 
-/-! ## The walk from the start -/
+/-! ## The walk from the head -/
 
-/-- The first frame of the bytes and the bytes after it. None where no whole frame starts there. -/
-def step (b : List Nat) : Option (Frame × List Nat) :=
+/-- The frame that starts the bytes, at place `p` of the file, and the bytes after it. None where no whole frame of that
+place starts there. -/
+def step (p : Nat) (b : List Nat) : Option (Frame × List Nat) :=
   let n := un ((b.drop 8).take 8)
-  if b.length < 32 + n then none
-  else if (b.drop (16 + n)).take 16 = b.take 16 then
-    some (⟨un (b.take 8), (b.drop 16).take n⟩, b.drop (32 + n))
+  if b.length < 48 + n then none
+  else if (b.drop (24 + n)).take 24 = b.take 24 ∧ un ((b.drop 16).take 8) = p then
+    some (⟨un (b.take 8), (b.drop 24).take n⟩, b.drop (48 + n))
   else none
 
-theorem count_read (f : Frame) (h : f.Ok) (r : List Nat) : un (((tag f ++ r).drop 8).take 8) = f.body.length := by
-  have : ((tag f ++ r).drop 8).take 8 = le 8 f.body.length := by
-    rw [tag, List.append_assoc, List.drop_left' (le_length 8 _), List.take_left' (le_length 8 _)]
-  rw [this, un_le 8 _ h.2]
+theorem kind_read (p : Nat) (f : Frame) (h : f.Ok) (r : List Nat) : un ((tag p f ++ r).take 8) = f.kind := by
+  rw [tag, List.append_assoc, List.take_left' (le_length 8 _), un_le 8 _ h.1]
 
-theorem kind_read (f : Frame) (h : f.Ok) (r : List Nat) : un ((tag f ++ r).take 8) = f.kind := by
-  have : (tag f ++ r).take 8 = le 8 f.kind := by
-    rw [tag, List.append_assoc, List.take_left' (le_length 8 _)]
-  rw [this, un_le 8 _ h.1]
+theorem count_read (p : Nat) (f : Frame) (h : f.Ok) (r : List Nat) :
+    un (((tag p f ++ r).drop 8).take 8) = f.body.length := by
+  rw [tag, List.append_assoc, List.drop_left' (le_length 8 _), List.append_assoc, List.take_left' (le_length 8 _),
+    un_le 8 _ h.2]
 
-theorem step_render (f : Frame) (h : f.Ok) (r : List Nat) : step (render f ++ r) = some (f, r) := by
-  have e : render f ++ r = tag f ++ (f.body ++ (tag f ++ r)) := by simp [render]
-  have hl : (render f ++ r).length = 32 + f.body.length + r.length := by
+theorem place_read (p : Nat) (f : Frame) (hp : p < 256 ^ 8) (r : List Nat) :
+    un (((tag p f ++ r).drop 16).take 8) = p := by
+  have e : tag p f ++ r = (le 8 f.kind ++ le 8 f.body.length) ++ (le 8 p ++ r) := by simp [tag]
+  rw [e, List.drop_left' (by simp [le_length]), List.take_left' (le_length 8 _), un_le 8 _ hp]
+
+/-- A frame written for place `q` reads at place `p` where the two are one place, and nowhere else. -/
+theorem step_render_at (p q : Nat) (f : Frame) (h : f.Ok) (hq : q < 256 ^ 8) (r : List Nat) :
+    step p (render q f ++ r) = if q = p then some (f, r) else none := by
+  have e : render q f ++ r = tag q f ++ (f.body ++ (tag q f ++ r)) := by simp [render]
+  have hl : (render q f ++ r).length = 48 + f.body.length + r.length := by
     rw [List.length_append, render_length]
-  have hn : un (((render f ++ r).drop 8).take 8) = f.body.length := by rw [e]; exact count_read f h _
-  have hk : un ((render f ++ r).take 8) = f.kind := by rw [e]; exact kind_read f h _
-  have hb : ((render f ++ r).drop 16).take f.body.length = f.body := by
-    rw [e, List.drop_left' (tag_length f), List.take_left' rfl]
-  have ht : (render f ++ r).take 16 = tag f := by rw [e, List.take_left' (tag_length f)]
-  have hs : ((render f ++ r).drop (16 + f.body.length)).take 16 = tag f := by
-    rw [e, ← List.drop_drop, List.drop_left' (tag_length f), List.drop_left' rfl, List.take_left' (tag_length f)]
-  have hr : (render f ++ r).drop (32 + f.body.length) = r := List.drop_left' (render_length f)
+  have hn : un (((render q f ++ r).drop 8).take 8) = f.body.length := by rw [e]; exact count_read q f h _
+  have hk : un ((render q f ++ r).take 8) = f.kind := by rw [e]; exact kind_read q f h _
+  have hw : un (((render q f ++ r).drop 16).take 8) = q := by rw [e]; exact place_read q f hq _
+  have hb : ((render q f ++ r).drop 24).take f.body.length = f.body := by
+    rw [e, List.drop_left' (tag_length q f), List.take_left' rfl]
+  have ht : (render q f ++ r).take 24 = tag q f := by rw [e, List.take_left' (tag_length q f)]
+  have hs : ((render q f ++ r).drop (24 + f.body.length)).take 24 = tag q f := by
+    rw [e, ← List.drop_drop, List.drop_left' (tag_length q f), List.drop_left' rfl, List.take_left' (tag_length q f)]
+  have hr : (render q f ++ r).drop (48 + f.body.length) = r := List.drop_left' (render_length q f)
   unfold step
-  simp only [hn, hk, hb, ht, hs, hr, hl]
+  simp only [hn, hk, hw, hb, ht, hs, hr, hl]
   rw [ite_eq_right (by omega)]
   simp
 
+theorem step_render (p : Nat) (f : Frame) (h : f.Ok) (hp : p < 256 ^ 8) (r : List Nat) :
+    step p (render p f ++ r) = some (f, r) := by simp [step_render_at p p f h hp r]
+
 /-- A frame cut at any byte before its end is no frame. -/
-theorem step_torn (f : Frame) (h : f.Ok) (m : Nat) (hm : m < (render f).length) : step ((render f).take m) = none := by
+theorem step_torn (p : Nat) (f : Frame) (h : f.Ok) (m : Nat) (hm : m < (render p f).length) :
+    step p ((render p f).take m) = none := by
   rw [render_length] at hm
-  have hl : ((render f).take m).length = m := by rw [List.length_take, render_length]; omega
+  have hl : ((render p f).take m).length = m := by rw [List.length_take, render_length]; omega
   unfold step
-  by_cases hs : m < 32
+  by_cases hs : m < 48
   · rw [ite_eq_left (by rw [hl]; omega)]
-  · have hn : un ((((render f).take m).drop 8).take 8) = f.body.length := by
-      have : (((render f).take m).drop 8).take 8 = ((render f).drop 8).take 8 := by
+  · have hn : un ((((render p f).take m).drop 8).take 8) = f.body.length := by
+      have : (((render p f).take m).drop 8).take 8 = ((render p f).drop 8).take 8 := by
         rw [List.drop_take, List.take_take, Nat.min_eq_left (by omega)]
-      rw [this]; exact count_read f h _
+      rw [this]; exact count_read p f h _
     simp only [hn, hl]
     rw [ite_eq_left (by omega)]
 
-/-- The frames from the start of the bytes, until no whole frame starts. `fuel` bounds the steps. -/
-def walk : Nat → List Nat → List Frame
-  | 0, _ => []
-  | fuel + 1, b =>
-    match step b with
+/-- The frames from place `p`, until no whole frame starts. `fuel` bounds the steps. -/
+def walk : Nat → Nat → List Nat → List Frame
+  | 0, _, _ => []
+  | fuel + 1, p, b =>
+    match step p b with
     | none => []
-    | some (f, r) => f :: walk fuel r
+    | some (f, r) => f :: walk fuel (p + (48 + f.body.length)) r
 
-theorem walk_stop (fuel : Nat) (b : List Nat) (h : step b = none) : walk fuel b = [] := by
+theorem walk_stop (fuel p : Nat) (b : List Nat) (h : step p b = none) : walk fuel p b = [] := by
   cases fuel <;> simp [walk, h]
 
-theorem walk_file (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (t : List Nat) (ht : step t = none) (fuel : Nat)
-    (hf : s.length ≤ fuel) : walk fuel (file s ++ t) = s := by
-  induction s generalizing fuel with
-  | nil => simpa [file] using walk_stop fuel t ht
+theorem walk_stack (s : List Frame) (p : Nat) (hs : ∀ f ∈ s, f.Ok) (hp : p + (stack p s).length < 256 ^ 8)
+    (r : List Nat) (hr : step (p + (stack p s).length) r = none) (fuel : Nat) (hf : s.length ≤ fuel) :
+    walk fuel p (stack p s ++ r) = s := by
+  induction s generalizing fuel p with
+  | nil => simpa [stack] using walk_stop fuel p r (by simpa [stack] using hr)
   | cons f s ih =>
     cases fuel with
     | zero => simp at hf
     | succ fuel =>
-      have e : file (f :: s) ++ t = render f ++ (file s ++ t) := by simp [file]
-      rw [e, walk, step_render f (hs f (by simp))]
+      have hl : (stack p (f :: s)).length = (48 + f.body.length) + (stack (p + (48 + f.body.length)) s).length := by
+        simp [stack, render_length]
+      rw [hl] at hp hr
+      have e : stack p (f :: s) ++ r = render p f ++ (stack (p + (48 + f.body.length)) s ++ r) := by simp [stack]
+      rw [e, walk, step_render p f (hs f (by simp)) (by omega)]
       simp only
-      rw [ih (fun g hg => hs g (by simp [hg])) fuel (by simpa using hf)]
+      rw [ih (p + (48 + f.body.length)) (fun g hg => hs g (by simp [hg])) (by omega)
+        (by rw [Nat.add_assoc]; exact hr) fuel (by simpa using hf)]
 
-theorem frames_bound (s : List Frame) : s.length ≤ (file s).length := by
-  induction s with
+theorem frames_bound (p : Nat) (s : List Frame) : s.length ≤ (stack p s).length := by
+  induction s generalizing p with
   | nil => simp
   | cons f s ih =>
-    have : (file (f :: s)).length = (render f).length + (file s).length := by simp [file]
-    rw [this, render_length]
-    simp only [List.length_cons]
+    have := ih (p + (48 + f.body.length))
+    simp only [stack, List.length_append, render_length, List.length_cons]
     omega
-
-/-- The frames of the bytes. A file has fewer frames than bytes, and so its count of bytes is fuel enough. -/
-def frames (b : List Nat) : List Frame := walk b.length b
-
-theorem walked (s : List Frame) (hs : ∀ f ∈ s, f.Ok) : frames (file s) = s := by
-  have := walk_file s hs [] (by simp [step]) (file s).length (frames_bound s)
-  simpa [frames] using this
-
-/-- A push that stopped at any byte leaves every frame before it, and no part of its own. -/
-theorem recovered (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) (m : Nat)
-    (hm : m < (render f).length) : frames (file s ++ (render f).take m) = s := by
-  apply walk_file s hs _ (step_torn f hf m hm)
-  rw [List.length_append]
-  exact Nat.le_trans (frames_bound s) (Nat.le_add_right _ _)
-
-theorem file_injective (s t : List Frame) (hs : ∀ f ∈ s, f.Ok) (ht : ∀ f ∈ t, f.Ok) (h : file s = file t) : s = t := by
-  rw [← walked s hs, ← walked t ht, h]
 
 /-! ## The top, from the end -/
 
-/-- The top frame of the bytes and the bytes under it, from the last tag alone. -/
+/-- The top frame of the bytes and the bytes under it, from the last tag alone. The place in the tag must be the place
+where the frame starts. -/
 def top (b : List Nat) : Option (Frame × List Nat) :=
-  let n := un ((b.drop (b.length - 8)))
-  if b.length < 32 + n then none
+  let n := un ((b.drop (b.length - 16)).take 8)
+  if b.length < 48 + n then none
   else
-    match step (b.drop (b.length - (32 + n))) with
-    | some (f, []) => some (f, b.take (b.length - (32 + n)))
+    match step (b.length - (48 + n)) (b.drop (b.length - (48 + n))) with
+    | some (f, []) => some (f, b.take (b.length - (48 + n)))
     | _ => none
 
-theorem top_push (b : List Nat) (f : Frame) (h : f.Ok) : top (push b f) = some (f, b) := by
-  have hl : (push b f).length = b.length + (32 + f.body.length) := by
-    simp [push, render_length]
-  have hn : un ((push b f).drop ((push b f).length - 8)) = f.body.length := by
-    have e : push b f = (b ++ (tag f ++ (f.body ++ le 8 f.kind))) ++ le 8 f.body.length := by
-      simp [push, render, tag]
-    have : (push b f).drop ((push b f).length - 8) = le 8 f.body.length := by
+/-- What the reader from the end finds after a frame of the place `q`. -/
+theorem top_render_at (b : List Nat) (q : Nat) (f : Frame) (h : f.Ok) (hq : q < 256 ^ 8) :
+    top (b ++ render q f) = if q = b.length then some (f, b) else none := by
+  have hl : (b ++ render q f).length = b.length + (48 + f.body.length) := by
+    simp [render_length]
+  have hn : un (((b ++ render q f).drop ((b ++ render q f).length - 16)).take 8) = f.body.length := by
+    have e : b ++ render q f = (b ++ (tag q f ++ (f.body ++ le 8 f.kind))) ++ (le 8 f.body.length ++ le 8 q) := by
+      simp [render, tag]
+    have : (b ++ render q f).drop ((b ++ render q f).length - 16) = le 8 f.body.length ++ le 8 q := by
       rw [hl, e]
       apply List.drop_left'
       simp [tag_length, le_length]; omega
-    rw [this, un_le 8 _ h.2]
-  have hd : (push b f).drop ((push b f).length - (32 + f.body.length)) = render f := by
-    rw [hl, Nat.add_sub_cancel]; exact List.drop_left' rfl
-  have ht : (push b f).take ((push b f).length - (32 + f.body.length)) = b := by
-    rw [hl, Nat.add_sub_cancel]; exact push_keeps b f
-  have hs : step (render f) = some (f, []) := by simpa using step_render f h []
+    rw [this, List.take_left' (le_length 8 _), un_le 8 _ h.2]
+  have hp : (b ++ render q f).length - (48 + f.body.length) = b.length := by rw [hl, Nat.add_sub_cancel]
+  have hd : (b ++ render q f).drop b.length = render q f := List.drop_left' rfl
+  have ht : (b ++ render q f).take b.length = b := List.take_left' rfl
+  have hs := step_render_at b.length q f h hq []
+  rw [List.append_nil] at hs
+  have hg : ¬ (b ++ render q f).length < 48 + f.body.length := by rw [hl]; omega
   unfold top
-  simp only [hn, hd, ht, hs]
-  rw [ite_eq_right (by rw [hl]; omega)]
+  by_cases hqb : q = b.length
+  · rw [ite_eq_left hqb] at hs ⊢
+    simp only [hn, hp, hd, ht, hs]
+    rw [ite_eq_right hg]
+  · rw [ite_eq_right hqb] at hs ⊢
+    simp only [hn, hp, hd, hs]
+    rw [ite_eq_right hg]
+
+theorem top_push (b : List Nat) (f : Frame) (h : f.Ok) (hb : b.length < 256 ^ 8) : top (push b f) = some (f, b) := by
+  rw [push, top_render_at b b.length f h hb, ite_eq_left rfl]
+
+/-- A frame of an inner shard at the end of the bytes is not the top: its place is a place of the inner file. `under` is
+the bytes of the outer file before that frame. -/
+theorem inner_refused (under : List Nat) (q : Nat) (f : Frame) (h : f.Ok) (hq : q < 256 ^ 8) (hne : q ≠ under.length) :
+    top (under ++ render q f) = none := by
+  rw [top_render_at under q f h hq, ite_eq_right hne]
 
 /-- A pop cuts the top frame off. A file with no whole frame at its end stays. -/
 def pop (b : List Nat) : List Nat :=
@@ -233,7 +261,9 @@ def pop (b : List Nat) : List Nat :=
   | some (_, r) => r
   | none => b
 
-theorem pop_push (b : List Nat) (f : Frame) (h : f.Ok) : pop (push b f) = b := by simp [pop, top_push b f h]
+theorem pop_push (b : List Nat) (f : Frame) (h : f.Ok) (hb : b.length < 256 ^ 8) : pop (push b f) = b := by
+  unfold pop
+  rw [top_push b f h hb]
 
 /-! ## The shard -/
 
@@ -258,31 +288,46 @@ theorem word_injective (a b : Part) (h : a.word = b.word) : a = b := by
 theorem word_fits (a : Part) : a.word < 256 ^ 8 := by cases a <;> simp [Part.word]
 
 /-- The bytes of a shard: its head, then its stack. -/
-def shard (head : List Nat) (s : List Frame) : List Nat := head ++ file s
+def shard (head : List Nat) (s : List Frame) : List Nat := head ++ stack head.length s
 
-/-- The parts of a shard whose head has `n` bytes. -/
-def parts (n : Nat) (b : List Nat) : List Frame := frames (b.drop n)
+/-- The parts of a shard whose head has `n` bytes, by the walk from the head. A shard has fewer parts than bytes. -/
+def parts (n : Nat) (b : List Nat) : List Frame := walk b.length n (b.drop n)
+
+theorem shard_length (head : List Nat) (s : List Frame) :
+    (shard head s).length = head.length + (stack head.length s).length := by simp [shard]
 
 theorem shard_push (head : List Nat) (s : List Frame) (f : Frame) :
-    shard head (s ++ [f]) = push (shard head s) f := by simp [shard, file_push, push]
+    shard head (s ++ [f]) = push (shard head s) f := by
+  simp [shard, push, stack_append, stack]
 
-theorem shard_parts (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) :
-    parts head.length (shard head s) = s := by simp [parts, shard, walked s hs]
-
-/-- A push onto a shard that stopped at any byte leaves every part before it. -/
-theorem shard_recovered (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) (m : Nat)
-    (hm : m < (render f).length) : parts head.length (shard head s ++ (render f).take m) = s := by
-  have : (shard head s ++ (render f).take m).drop head.length = file s ++ (render f).take m := by
+theorem parts_beside (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (hb : (shard head s).length < 256 ^ 8)
+    (r : List Nat) (hr : step (shard head s).length r = none) : parts head.length (shard head s ++ r) = s := by
+  have hd : (shard head s ++ r).drop head.length = stack head.length s ++ r := by
     rw [shard, List.append_assoc]; exact List.drop_left' rfl
-  rw [parts, this, recovered s hs f hf m hm]
+  rw [shard_length] at hb hr
+  rw [parts, hd]
+  apply walk_stack s head.length hs hb r hr
+  have := frames_bound head.length s
+  simp only [List.length_append, shard_length]
+  omega
+
+theorem shard_parts (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (hb : (shard head s).length < 256 ^ 8) :
+    parts head.length (shard head s) = s := by
+  simpa using parts_beside head s hs hb [] (by simp [step])
+
+/-- A push onto a shard that stopped at any byte leaves every part before it, by the walk from the head. -/
+theorem shard_recovered (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (hb : (shard head s).length < 256 ^ 8)
+    (f : Frame) (hf : f.Ok) (m : Nat) (hm : m < (render (shard head s).length f).length) :
+    parts head.length (shard head s ++ (render (shard head s).length f).take m) = s :=
+  parts_beside head s hs hb _ (step_torn _ f hf m hm)
 
 /-- A pop gives the shard before the push, its head too. -/
-theorem shard_pop (head : List Nat) (s : List Frame) (f : Frame) (hf : f.Ok) :
-    pop (shard head (s ++ [f])) = shard head s := by rw [shard_push, pop_push _ f hf]
+theorem shard_pop (head : List Nat) (s : List Frame) (hb : (shard head s).length < 256 ^ 8) (f : Frame) (hf : f.Ok) :
+    pop (shard head (s ++ [f])) = shard head s := by rw [shard_push, pop_push _ f hf hb]
 
-theorem shard_injective (head : List Nat) (s t : List Frame) (hs : ∀ f ∈ s, f.Ok) (ht : ∀ f ∈ t, f.Ok)
-    (h : shard head s = shard head t) : s = t :=
-  file_injective s t hs ht (List.append_cancel_left h)
+theorem shard_injective (head : List Nat) (s r : List Frame) (hs : ∀ f ∈ s, f.Ok) (hr : ∀ f ∈ r, f.Ok)
+    (hb : (shard head s).length < 256 ^ 8) (h : shard head s = shard head r) : s = r := by
+  rw [← shard_parts head s hs hb, ← shard_parts head r hr (h ▸ hb), h]
 
 /-! ## The construction set on top
 
@@ -312,14 +357,39 @@ theorem arranged_push (s t : List Frame) (order : List Nat) (h : ∀ i ∈ order
     rw [ih fun j hj => h j (by simp [hj])]
 
 /-- A push of a new construction set that stopped at any byte leaves the one before it in force. -/
-theorem latest_recovered (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) (m : Nat)
-    (hm : m < (render f).length) : latest (parts head.length (shard head s ++ (render f).take m)) = latest s := by
-  rw [shard_recovered head s hs f hf m hm]
+theorem latest_recovered (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (hb : (shard head s).length < 256 ^ 8)
+    (f : Frame) (hf : f.Ok) (m : Nat) (hm : m < (render (shard head s).length f).length) :
+    latest (parts head.length (shard head s ++ (render (shard head s).length f).take m)) = latest s := by
+  rw [shard_recovered head s hs hb f hf m hm]
 
 /-- A pop of the new construction set puts the one before it in force again. -/
-theorem latest_popped (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (f : Frame) (hf : f.Ok) :
-    latest (parts head.length (pop (shard head (s ++ [f])))) = latest s := by
-  rw [shard_pop head s f hf, shard_parts head s hs]
+theorem latest_popped (head : List Nat) (s : List Frame) (hs : ∀ f ∈ s, f.Ok) (hb : (shard head s).length < 256 ^ 8)
+    (f : Frame) (hf : f.Ok) : latest (parts head.length (pop (shard head (s ++ [f])))) = latest s := by
+  rw [shard_pop head s hb f hf, shard_parts head s hs hb]
+
+/-- The construction set that the reader takes from the parts after the first `n`, where `now` names the set before them. A set
+counts where each part that it names lies before it. `names` gives the numbers of the parts that a set names. -/
+def inForce (names : Frame → List Nat) : Nat → Option Frame → List Frame → Option Frame
+  | _, now, [] => now
+  | n, now, f :: r =>
+    inForce names (n + 1) (if f.kind = Part.construction.word ∧ ∀ i ∈ names f, i < n then some f else now) r
+
+theorem inForce_push (names : Frame → List Nat) (s : List Frame) (n : Nat) (now : Option Frame) (f : Frame) :
+    inForce names n now (s ++ [f]) =
+      if f.kind = Part.construction.word ∧ ∀ i ∈ names f, i < n + s.length then some f else inForce names n now s := by
+  induction s generalizing n now with
+  | nil => simp [inForce]
+  | cons g s ih =>
+    simp only [List.cons_append, inForce, ih, List.length_cons]
+    rw [show n + 1 + s.length = n + (s.length + 1) by omega]
+
+/-- A construction set that names a part the shard does not have leaves the one before it in force. -/
+theorem inForce_broken (names : Frame → List Nat) (s : List Frame) (now : Option Frame) (f : Frame) (i : Nat)
+    (hi : i ∈ names f) (hm : s.length ≤ i) : inForce names 0 now (s ++ [f]) = inForce names 0 now s := by
+  rw [inForce_push, ite_eq_right]
+  rintro ⟨_, h⟩
+  have := h i hi
+  omega
 
 /-! ## Reads and writes of the parent -/
 
