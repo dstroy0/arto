@@ -51,25 +51,54 @@ static int check_file_read_at(const char *path, unsigned long long from, void *o
     return 1;
 }
 
-static int check_file_appended(const char *path, const void *data, unsigned long long count)
+// the file of the check, made anew: its handle
+static long long check_file_made(const char *path)
 {
     (void)path;
+    s_size = 0ULL;
+    return 3LL;
+}
+
+static int check_file_put(long long file, const unsigned char *data, unsigned long long count)
+{
+    (void)file;
     if (count > (CHECK_ROOM - s_size))
     {
         return 0;
     }
     for (unsigned long long at = 0ULL; at < count; at += 1ULL)
     {
-        s_file[s_size + at] = ((const unsigned char *)data)[at];
+        s_file[s_size + at] = data[at];
     }
     s_size += count;
     return 1;
 }
 
-static int check_file_written(const char *path, const void *data, unsigned long long count)
+// the close, the move into the place and the sync of the folder of the check: each takes the file where it is
+static int check_file_closed(long long file)
 {
+    (void)file;
+    return 1;
+}
+
+static int check_file_placed(const char *beside, const char *placed)
+{
+    (void)beside;
+    (void)placed;
+    return 1;
+}
+
+static int check_folder_synced(const char *path)
+{
+    (void)path;
+    return 1;
+}
+
+static int check_file_removed(const char *path)
+{
+    (void)path;
     s_size = 0ULL;
-    return check_file_appended(path, data, count);
+    return 1;
 }
 
 // the one open file of the walk, and the place of its next read
@@ -112,9 +141,12 @@ static int check_file_close(PlatformFile *file)
 #define platform_file_read_items check_file_read_items
 #define platform_file_close check_file_close
 #define platform_file_size check_file_size
-#define platform_file_read_at check_file_read_at
-#define platform_file_appended check_file_appended
-#define platform_file_written check_file_written
+#define platform_file_made check_file_made
+#define platform_file_put check_file_put
+#define platform_file_closed check_file_closed
+#define platform_file_placed check_file_placed
+#define platform_file_removed check_file_removed
+#define platform_folder_synced check_folder_synced
 #include "file_defs/krep/krep_io.c"
 #include "file_defs/krep/krep_sections.c"
 #include "file_defs/ksh/ksh.h"
@@ -123,14 +155,24 @@ static int check_file_close(PlatformFile *file)
 #undef platform_file_read_items
 #undef platform_file_close
 #undef platform_file_size
-#undef platform_file_read_at
-#undef platform_file_appended
-#undef platform_file_written
+#undef platform_file_made
+#undef platform_file_put
+#undef platform_file_closed
+#undef platform_file_placed
+#undef platform_file_removed
+#undef platform_folder_synced
 
-// the store of the check: a shard goes straight to its path, with no seal beside it
+// The store of the check. A shard goes to its path, with no seal beside it, and each read of a part comes from the file
+// of the check
 int krep_store_whole(void)
 {
     return 0;
+}
+
+int krep_store_read_at(const char *path, unsigned long long from, void *out, unsigned long long count,
+                       unsigned long long *got)
+{
+    return check_file_read_at(path, from, out, count, got);
 }
 
 int krep_store_sealed(const char *path)
@@ -409,9 +451,10 @@ static void check_made(unsigned char format, unsigned char parent, const unsigne
 {
     static const unsigned char opening[16] = {'K', 'R', 'E', 'P', 0u, 0u, 0u, 0u, 'K', 'S', 'H', 0u, 1u, 0u, 0u, 0u};
     const unsigned char limbs[8] = {format, 0u, 0u, 0u, parent, 0u, 0u, 0u};
-    (void)check_file_written("shard", opening, EMBED_SIZEOF(opening));
-    (void)check_file_appended("shard", limbs, EMBED_SIZEOF(limbs));
-    (void)check_file_appended("shard", bytes, count);
+    const long long file = check_file_made("shard");
+    (void)check_file_put(file, opening, EMBED_SIZEOF(opening));
+    (void)check_file_put(file, limbs, EMBED_SIZEOF(limbs));
+    (void)check_file_put(file, bytes, count);
 }
 
 // 1 where the index refuses a shard of one part, whose tags say `kind`, `count` and `place` over a body of `body`

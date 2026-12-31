@@ -101,6 +101,12 @@ A count of uniform bit planes is not the noise floor (the table, “What F4 says
 
 \tablerecord{R11}
 \begin{description}
-\item[{what it is}] the encode over bands: the lift goes in stages to a file, and the code reads its rows through a window. The pool of arto then follows the window and not the image, and no pool of 8 GiB stays. The read back rebuilds the rows of the source and holds each against the source read from the disk a second time, and not against the lanes in memory. A bit that flips in memory before the encode then refuses the crystal, as a bit that flips after it does now
+\item[{what it is}] the encode over bands: the lift goes in stages to a file, and the code reads its rows through a window. The pool of arto then follows the window and not the image, and no pool of 8 GiB stays. A check of the source read a second time against the rebuilt rows guards the data of arto in memory, and it waits on the user's word
 \item[{status}] built in base: the coder reads its lattice in rows through a callback and holds a window of rows, and its stream is the stream of the whole lattice (the ledger, 30 December). Not built in arto
+\end{description}
+
+\tablerecord{R12}
+\begin{description}
+\item[{what it is}] a crystal on the device before its source goes: each k-file of arto goes beside its place as \texttt{<path>.\allowbreak{}writing}, closes to the device, moves into its place and then sends the names of its folder to the device. The read back reads the crystal, its construction set and each part of a shard past the cache of the system, and so it reads what the device holds. The walk of a shard's tags reads through the cache after the shard went to the device. The source goes last, after the decode and the compare. A stop of the process leaves the source or a whole crystal. A loss of power can still lose what a device keeps in its own cache, and no test here makes one
+\item[{status}] built in base caa1ed0 and in arto. \texttt{krep\_\allowbreak{}disk\_\allowbreak{}check} passes 11 checks and fails all 11 on base 8d1408b. \texttt{entry\_\allowbreak{}stop\_\allowbreak{}check} kills arto at 48 points of a compress, and each stop leaves the source or a whole crystal. A compress under \texttt{-\allowbreak{}f} that fails leaves the crystal at the path. All runs are on ext4 under Linux, and none is yet on NTFS or macOS (the ledger, 31 December)
 \end{description}

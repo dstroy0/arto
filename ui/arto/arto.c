@@ -208,6 +208,8 @@ static void arto_usage(int errors)
         "     the crystal of a source takes its modify time and its mode, and -d gives them to each file\n"
         "     it writes. A source goes once its crystal checks and the bridge writes it again byte for byte.\n"
         "     A format with no bridge keeps its source, and -k keeps each source. -m and -n keep it too\n"
+        "     -f writes over a crystal at the path. Its construction set goes to the path first, then the\n"
+        "     crystal. A stop between the two leaves the old crystal with the new set, and the source stays\n"
         "     -r walks each folder that is no store for the sources that arto reads, or for the crystals\n"
         "     (.kcr) and the shards (.ksh) under -d, -t and -l. -o takes one path and no -r\n"
         "     -q writes no line of a path that passes, and -v adds the time of each path. A run of many\n"

@@ -6266,3 +6266,50 @@ and have no LTO.
 
 The emulator has the memory order of x86-64, and so these runs prove nothing of threads on a real PowerPC. No run used
 the hardware, or a page of 64 KB. Status: measured.
+
+## A crystal on the device before its source goes (R12)
+
+arto removes a source once its crystal reads back and its parent comes back byte for byte. With no `-s`, krep wrote
+each k-file through a write in place, with no sync, and read it back through a map of the file. A crystal could thus
+lie in the cache of the system alone when its source went. A crash of the system then loses both.
+
+A stop of the process in a write left a short crystal under its own name. The read back read the cache. Thus a flip in
+a dirty page after the read and before the write to the device reached the device unseen.
+
+Each k-file of arto now goes beside its place as `<path>.writing`. It closes to the device, moves into its place, and
+the names of its folder then go to the device. A failure of any step gives 0, and arto then keeps the source. The read
+back reads the crystal, its construction set and each part of a shard past the cache of the system. The walk of a
+shard's tags reads through one handle and the cache. The shard went to the device before the walk, and a flip in a
+clean page of the cache never reaches the device.
+
+`krep_disk_check` holds krep to a disk in memory that logs each call. It stops the process after each step of a
+write in turn. It does so with no crystal at the place, over an old crystal, and for a shard:
+
+| krep | checks | failed |
+|---|---|---|
+| base 8d1408b | 11 | 11 |
+| base ff7cd46 | 11 | 0 |
+| base 3b5cd9f | 11 | 0 |
+| base caa1ed0 | 11 | 0 |
+
+`entry_stop_check` compresses an npy of 6 x 1,024 x 1,024 samples of 16 bits, 12,583,040 bytes, with the host arto on
+ext4 under WSL and gcc. It kills arto with SIGKILL at 48 points spread over the run. After each stop it holds the
+folder to the rule. The source is there, or a crystal is there that `-t` checks and `-d` gives back byte for byte. A
+crystal at its own name must check.
+
+| what a stop left | base ff7cd46 | base 3b5cd9f | base caa1ed0 |
+|---|---|---|---|
+| the source alone | 21 | 40 | 35 |
+| the source and a whole crystal | 7 | 2 | 1 |
+| a whole crystal alone | 20 | 6 | 12 |
+| neither, or a crystal that does not check | 0 | 0 | 0 |
+
+A whole run took 61,235,591 us, 54,995,727 us and 38,229,259 us. Other builds ran on the processor in each run, and so
+these times say nothing of the cost of the change. The spread of the stops follows them.
+
+An old crystal is at the path, and a compress under `-f` fails in the read of its source. That compress must leave
+the old crystal byte for byte. arto with the change leaves it. arto of main 257a471 takes it away.
+
+The check stops the process, and not the system. A loss of power can lose what a device keeps in its own cache, and no
+test here makes one. All these runs are on ext4 under Linux. No run is yet on NTFS under Windows, or on macOS. The time
+of a compress before and after the change is not yet measured on an idle machine. Status: measured.

@@ -177,15 +177,15 @@ int entry_crystal_ingest(const EntryCrystalIngest *ingest)
                             &kept, error);
     record->forms |= kept;
     ok = ok && entry_seal_make(host_lanes, &written, &side, &seal, error);
-    // A construction set left at the path by an earlier crystal would sit beside this one, and fail against its seal.
-    // The ingest thus takes it away before it writes the pair
-    if (ok)
-    {
-        (void)platform_file_removed(construction);
-    }
+    // Each write puts its file at its path only when the file is whole on the device. A failure before that leaves
+    // the file that was there. The ingest removes only a file that this run put at its path. The set goes first,
+    // since the crystal holds the roots of its set and a reader refuses a pair whose roots differ.
+    const unsigned long long set_leaves = side.leaves;
+    const int set_placed = ok && (set_leaves != 0ULL) && (krep_construction_write(construction, &side, error) != 0);
+    ok = ok && ((set_leaves == 0ULL) || set_placed);
     const KrepCrystalRequest write = {ingest->crystal, &written, &seal, error};
-    ok = ok && (krep_crystal_write(&write) != 0) &&
-         ((side.leaves == 0ULL) || (krep_construction_write(construction, &side, error) != 0));
+    const int crystal_placed = ok && (krep_crystal_write(&write) != 0);
+    ok = ok && crystal_placed;
     record->crystal_written = ok ? 1ULL : 0ULL;
     compression_cells_release(&cells);
 
@@ -258,9 +258,21 @@ int entry_crystal_ingest(const EntryCrystalIngest *ingest)
     krep_seal_release(&seal);
     if (ok == 0)
     {
-        (void)platform_file_removed(ingest->crystal);
-        (void)platform_file_removed(construction);
+        if (crystal_placed)
+        {
+            (void)platform_file_removed(ingest->crystal);
+        }
+        if (set_placed)
+        {
+            (void)platform_file_removed(construction);
+        }
         return 0;
+    }
+    // A crystal with no set reads no set. A set at the path is then a file of an earlier crystal, and the ingest
+    // removes it after this crystal reads back whole
+    if (set_leaves == 0ULL)
+    {
+        (void)platform_file_removed(construction);
     }
     record->sealed = 1ULL;
     return 1;
@@ -1908,7 +1920,8 @@ typedef struct
 } EntryShardParts;
 
 // The construction set `side` put on the shard after its crystals, and the shard ended, where `ok`. The record takes
-// the shard's root and its bytes. 1, or 0 with the error set
+// the shard's root and its bytes. 1, or 0 with the error set. A failure before the end leaves the file that was at the
+// path. A failure after the end removes the shard of this run
 static int entry_shard_closed(const EntryCrystalIngest *ingest, const EngineSideBytes *side,
                               const EntryShardParts *parts, int ok)
 {
@@ -1932,8 +1945,10 @@ static int entry_shard_closed(const EntryCrystalIngest *ingest, const EngineSide
                       ENGINE_ERROR_LOGIC);
     const KrepShardPart construction_part = {KSH_PART_CONSTRUCTION, set, construction, 0ULL};
     ok = ok && (krep_shard_appended(ingest->crystal, &construction_part, error) != 0);
-    // the end runs where the shard failed too, and takes away a sealed shard beside its place
-    ok = (krep_shard_ended(ingest->crystal, ok, error) != 0) && ok;
+    // The end runs where the shard failed too, and takes away a shard beside its place. Only an end that put the shard
+    // at its path makes the file at the path a file of this run
+    const int placed = (krep_shard_ended(ingest->crystal, ok, error) != 0) && ok;
+    ok = placed;
     if (ok)
     {
         part_bytes[count] = construction;
@@ -1974,6 +1989,11 @@ static int entry_shard_closed(const EntryCrystalIngest *ingest, const EngineSide
     record->crystal_bytes = crystal_bytes;
     record->construction_bytes = construction;
     record->raw_bytes = parts->raw_bytes;
+    // a shard that this run put at its path and that did not read back goes
+    if (placed && (ok == 0))
+    {
+        (void)platform_file_removed(ingest->crystal);
+    }
     return ok;
 }
 
@@ -2305,9 +2325,9 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
     platform_cell_released(part_bytes, platform_place_g_program_owner);
     krep_side_release(&side);
     entry_zarr_store_release(&store);
+    // the close of the shard removes a shard of this run that failed, and leaves a file that was at the path
     if (ok == 0)
     {
-        (void)platform_file_removed(ingest->crystal);
         return 0;
     }
     record->sealed = 1ULL;
@@ -2411,9 +2431,9 @@ int entry_shard_ingest(const EntryCrystalIngest *ingest)
     platform_cell_released(places, platform_place_g_program_owner);
     entry_leaves_released(leaves);
     krep_side_release(&side);
+    // the close of the shard removes a shard of this run that failed, and leaves a file that was at the path
     if (ok == 0)
     {
-        (void)platform_file_removed(ingest->crystal);
         return 0;
     }
     record->sealed = 1ULL;
