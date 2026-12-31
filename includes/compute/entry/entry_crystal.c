@@ -711,6 +711,20 @@ static void entry_leaves_released(char **leaves)
     platform_cell_released(leaves, platform_place_g_program_owner);
 }
 
+// The product of `lanes` and `size`, or the largest word where a word does not hold it. A size that a store claims thus
+// passes every budget
+static unsigned long long entry_lanes_grown(unsigned long long lanes, unsigned long long size)
+{
+    return ((size != 0ULL) && (lanes > (~0ULL / size))) ? ~0ULL : (lanes * size);
+}
+
+// the lanes of the budget that `bytes` and `more` bytes hold for a whole run, with no sum that wraps
+static unsigned long long entry_held_lanes(unsigned long long bytes, unsigned long long more)
+{
+    const unsigned long long held = (more > (~0ULL - bytes)) ? ~0ULL : (bytes + more);
+    return (held / ENTRY_TILE_LANE_BYTES) + (((held % ENTRY_TILE_LANE_BYTES) != 0ULL) ? 1ULL : 0ULL);
+}
+
 int entry_shard_images(const char *source, const char *axes, unsigned long long lanes_most, unsigned long long *count,
                        int *tiled, EngineError *error)
 {
@@ -729,7 +743,8 @@ int entry_shard_images(const char *source, const char *axes, unsigned long long 
             unsigned long long lanes = entry_parent_planes(KREP_PARENT_ELEMENT(extent->element_bytes, 0u));
             for (unsigned int axis = 0u; axis < extent->rank; axis += 1u)
             {
-                lanes *= ((int)axis == store.arrays[array].channel_axis) ? 1ULL : extent->sizes[axis];
+                lanes = entry_lanes_grown(lanes,
+                                          ((int)axis == store.arrays[array].channel_axis) ? 1ULL : extent->sizes[axis]);
             }
             fits = fits && (lanes <= lanes_most);
         }
@@ -1735,10 +1750,10 @@ static int entry_shard_grid(const EntryCrystalIngest *ingest, const EngineSideBy
     void *launch[ENTRY_BATCH_SLOTS];
     // the construction set holds its part of the budget for the whole run. A TIFF grid's working bytes and a zarr
     // image's streamed chunks also hold theirs, as entry_tiff_grid counts them
-    const unsigned long long held = krep_construction_held(side) +
-                                    ((writer->parent == KREP_PARENT_TIFF) ? tiff_grid_working(side, 0ULL) : 0ULL) +
-                                    ((writer->parent == KREP_PARENT_ZARR) ? zarr_shard_working(side) : 0ULL);
-    const unsigned long long held_lanes = (held + ENTRY_TILE_LANE_BYTES - 1ULL) / ENTRY_TILE_LANE_BYTES;
+    const unsigned long long working = (writer->parent == KREP_PARENT_TIFF)   ? tiff_grid_working(side, 0ULL)
+                                       : (writer->parent == KREP_PARENT_ZARR) ? zarr_shard_working(side)
+                                                                              : 0ULL;
+    const unsigned long long held_lanes = entry_held_lanes(krep_construction_held(side), working);
     const unsigned long long left = (held_lanes < ingest->lanes_most) ? (ingest->lanes_most - held_lanes) : 0ULL;
     int ok = 1;
     unsigned long long tile = 0ULL;
@@ -2147,7 +2162,7 @@ static void entry_zarr_tiles(EntryZarrStore *store, unsigned long long left)
         unsigned long long lanes = planes;
         for (unsigned int axis = 0u; axis < layout->extent.rank; axis += 1u)
         {
-            lanes *= ((int)axis == at->channel_axis) ? 1ULL : layout->extent.sizes[axis];
+            lanes = entry_lanes_grown(lanes, ((int)axis == at->channel_axis) ? 1ULL : layout->extent.sizes[axis]);
             at->tile[axis] = 0ULL;
         }
         if ((left == 0ULL) || (lanes <= left))
@@ -2221,6 +2236,7 @@ static void entry_zarr_open_noted(const char *path, const EngineSideBytes *side,
 // A zarr store's shard: a crystal for each image, an array at one channel, in the order of the arrays' paths. An
 // image past the budget goes as the crystals of its tiles. The writer codes each chunk again from its image or its
 // tiles as the crystals check. The store's files then come back whole
+#define ENTRY_ZARR_CHANNEL_MAX 0xFFFFFFFFULL
 static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
 {
     EngineError *const error = ingest->error;
@@ -2237,15 +2253,13 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
     // The construction set holds its part of the budget for the whole run, and the tiles take the rest. Each image's
     // tile then goes into the records of its chunks. The chunks that stream hold their part while their image goes,
     // and so the tiles take the rest of the budget again without it
-    const unsigned long long held_lanes =
-        ok ? ((krep_construction_held(&side) + ENTRY_TILE_LANE_BYTES - 1ULL) / ENTRY_TILE_LANE_BYTES) : 0ULL;
+    const unsigned long long held_lanes = ok ? entry_held_lanes(krep_construction_held(&side), 0ULL) : 0ULL;
     const unsigned long long left = (held_lanes < ingest->lanes_most) ? (ingest->lanes_most - held_lanes) : 1ULL;
     if (ok && (ingest->lanes_most != 0ULL))
     {
         entry_zarr_tiles(&store, left);
         ok = zarr_shard_tiled(&side, store.arrays, store.count, error) == 0L;
-        const unsigned long long working_lanes =
-            ok ? ((zarr_shard_working(&side) + ENTRY_TILE_LANE_BYTES - 1ULL) / ENTRY_TILE_LANE_BYTES) : 0ULL;
+        const unsigned long long working_lanes = ok ? entry_held_lanes(zarr_shard_working(&side), 0ULL) : 0ULL;
         if (working_lanes != 0ULL)
         {
             entry_zarr_tiles(&store, (working_lanes < left) ? (left - working_lanes) : 1ULL);
@@ -2258,54 +2272,61 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
     }
     entry_phase_timed(ENTRY_PHASE_SIDE, side_begun);
     record->source_read = ok ? 1ULL : 0ULL;
-    const unsigned long long count = ok ? zarr_shard_crystals(&side, store.images) : 0ULL;
-    unsigned long long *part_bytes = EMBED_NULL;
-    unsigned long long *part_crc = EMBED_NULL;
-    EngineSignum *roots = EMBED_NULL;
-    ok = ok && entry_parts_taken(count, &part_bytes, &part_crc, &roots, error);
     EntryShardWriter writer;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &writer, .bytes = EMBED_SIZEOF(writer), .val = 0);
     writer.parent = KREP_PARENT_ZARR;
     ZarrCursor cursor;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &cursor, .bytes = EMBED_SIZEOF(cursor), .val = 0);
     writer.zarr_cursor = &cursor;
-    ok = ok && (zarr_shard_begun(&writer.zarr, &side, EMBED_NULL, EMBED_NULL, error) == 0L) &&
+    ok = ok && (zarr_shard_begun(&writer.zarr, &side, EMBED_NULL, EMBED_NULL, error) == 0L);
+    const unsigned long long count = ok ? zarr_shard_crystals(&writer.zarr) : 0ULL;
+    unsigned long long *part_bytes = EMBED_NULL;
+    unsigned long long *part_crc = EMBED_NULL;
+    EngineSignum *roots = EMBED_NULL;
+    ok = ok && entry_parts_taken(count, &part_bytes, &part_crc, &roots, error) &&
          (krep_shard_begun(ingest->crystal, KREP_PARENT_ZARR, error) != 0);
     unsigned long long raw_bytes = 0ULL;
-    unsigned long long image = 0ULL;
     unsigned long long crystal = 0ULL;
-    for (unsigned int array = 0u; ok && (array < store.count); array += 1u)
+    // the images come from the writer, since it passes each image that has no chunk
+    while (ok && (crystal < count))
     {
+        // the array of the image is the last whose first image is not past it
+        const unsigned long long image = writer.zarr.image;
+        unsigned int array = 0u;
+        for (unsigned int next = 1u; next < store.count; next += 1u)
+        {
+            array = (store.arrays[next].image <= image) ? next : array;
+        }
         const ZarrShardArray *const at = &store.arrays[array];
-        const unsigned long long channels = (at->channel_axis >= 0) ? at->layout->extent.sizes[at->channel_axis] : 1ULL;
+        const unsigned long long channel = image - at->image;
         // the root's own array is the store's one array, which the source read finds with no member
         const char *const member = (at->path[0] != '\0') ? at->path : EMBED_NULL;
         writer.zarr_layout = at->layout;
-        ok = entry_zarr_root(ingest->source, at, writer.zarr_root, error);
-        for (unsigned long long channel = 0ULL; ok && (channel < channels); channel += 1ULL)
+        const unsigned long long tiles = zarr_shard_tiles(&writer.zarr);
+        // an image past the budget goes as its tiles, and on the device in batches of them
+        const int batched = (tiles != 0ULL) && (entry_compression_slots() != EMBED_NULL);
+        // the read of a whole image takes its channel as an unsigned int
+        ok = entry_zarr_root(ingest->source, at, writer.zarr_root, error) &&
+             ENGINE_CHECK((tiles != 0ULL) || (channel <= ENTRY_ZARR_CHANNEL_MAX), &channel, error,
+                          ENGINE_ERROR_REQUEST) &&
+             ENGINE_CHECK(tiles <= (count - crystal), &crystal, error, ENGINE_ERROR_LOGIC) &&
+             (!batched ||
+              entry_shard_grid(ingest, &side, &writer, tiles, part_bytes, part_crc, roots, &crystal, &raw_bytes));
+        for (unsigned long long tile = 0ULL; ok && !batched && (tile < tiles); tile += 1ULL)
         {
-            const unsigned long long tiles = zarr_shard_tiles(&writer.zarr);
-            // an image past the budget goes as its tiles, and on the device in batches of them
-            const int batched = (tiles != 0ULL) && (entry_compression_slots() != EMBED_NULL);
-            ok = ENGINE_CHECK(crystal < count, &crystal, error, ENGINE_ERROR_LOGIC) &&
-                 (!batched ||
-                  entry_shard_grid(ingest, &side, &writer, tiles, part_bytes, part_crc, roots, &crystal, &raw_bytes));
-            for (unsigned long long tile = 0ULL; ok && !batched && (tile < tiles); tile += 1ULL)
-            {
-                ok = entry_shard_tile(ingest, &side, &writer, &part_bytes[crystal], &part_crc[crystal], &roots[crystal],
-                                      &raw_bytes);
-                crystal += 1ULL;
-            }
-            if (ok && (tiles == 0ULL))
-            {
-                ok = entry_shard_crystal(ingest, member, (unsigned int)channel, &side, EMBED_NULL, &writer,
-                                         &part_bytes[crystal], &part_crc[crystal], &roots[crystal], &raw_bytes);
-                crystal += 1ULL;
-            }
-            image += 1ULL;
+            ok = entry_shard_tile(ingest, &side, &writer, &part_bytes[crystal], &part_crc[crystal], &roots[crystal],
+                                  &raw_bytes);
+            crystal += 1ULL;
+        }
+        if (ok && (tiles == 0ULL))
+        {
+            // Explicit cast: the check above holds the channel to an unsigned int
+            ok = entry_shard_crystal(ingest, member, (unsigned int)channel, &side, EMBED_NULL, &writer,
+                                     &part_bytes[crystal], &part_crc[crystal], &roots[crystal], &raw_bytes);
+            crystal += 1ULL;
         }
     }
-    ok = ok && ENGINE_CHECK((image == store.images) && (crystal == count), &image, error, ENGINE_ERROR_LOGIC);
+    ok = ok && ENGINE_CHECK(crystal == count, &crystal, error, ENGINE_ERROR_LOGIC);
     zarr_cursor_released(&cursor);
     const unsigned long long ended_begun = platform_clock_ns();
     const long long whole = entry_writer_ended(&writer, ok, error);
@@ -2617,10 +2638,10 @@ static int entry_load_grid(const char *shard, const KrepShardPart *parts, unsign
     void *launch[ENTRY_BATCH_SLOTS];
     // the construction set holds its part of the budget for the whole load. A TIFF grid's working bytes and a zarr
     // image's streamed chunks also hold theirs, as entry_shard_grid counts them
-    const unsigned long long held = krep_construction_held(side) +
-                                    ((writer->parent == KREP_PARENT_TIFF) ? tiff_grid_working(side, 0ULL) : 0ULL) +
-                                    ((writer->parent == KREP_PARENT_ZARR) ? zarr_shard_working(side) : 0ULL);
-    const unsigned long long held_lanes = (held + ENTRY_TILE_LANE_BYTES - 1ULL) / ENTRY_TILE_LANE_BYTES;
+    const unsigned long long working = (writer->parent == KREP_PARENT_TIFF)   ? tiff_grid_working(side, 0ULL)
+                                       : (writer->parent == KREP_PARENT_ZARR) ? zarr_shard_working(side)
+                                                                              : 0ULL;
+    const unsigned long long held_lanes = entry_held_lanes(krep_construction_held(side), working);
     const unsigned long long left = (held_lanes < lanes_most) ? (lanes_most - held_lanes) : 0ULL;
     int ok = 1;
     unsigned long long tile = 0ULL;
@@ -2693,9 +2714,7 @@ static int entry_load_images(const char *shard, const KrepShardPart *parts, unsi
     EntryBatchTile batch[ENTRY_BATCH_TILES];
     void *launch[ENTRY_BATCH_SLOTS];
     // the construction set and the streamed chunks of a tiled image hold their part of the budget for the whole load
-    const unsigned long long held_lanes =
-        (krep_construction_held(side) + zarr_shard_working(side) + ENTRY_TILE_LANE_BYTES - 1ULL) /
-        ENTRY_TILE_LANE_BYTES;
+    const unsigned long long held_lanes = entry_held_lanes(krep_construction_held(side), zarr_shard_working(side));
     const unsigned long long left = (held_lanes < lanes_most) ? (lanes_most - held_lanes) : 0ULL;
     int ok = 1;
     unsigned long long part = 0ULL;

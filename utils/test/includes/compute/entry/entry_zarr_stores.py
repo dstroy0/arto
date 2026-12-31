@@ -7,11 +7,14 @@
 #
 # Each zarr store is an OME-NGFF image in <folder>/<name>.zarr, and each N5 store is in <folder>/<name>.n5. The file
 # stores.txt there names the folder of each with what arto must do with it. The word bridge means that every file
-# must come back byte for byte, and none that the store has no bridge. The chunks come from the c-blosc that
-# numcodecs carries, outside this tree.
+# must come back byte for byte, and none that the store has no bridge. The words after it go to arto as they are.
+#
+# The chunks come from the c-blosc that numcodecs carries, and the zstd ones from numcodecs and imagecodecs, outside
+# this tree.
 import os
 import sys
 
+import imagecodecs
 import numcodecs
 import numpy as np
 import zarr
@@ -79,6 +82,33 @@ sparse = smooth((1, 2, 1, 128, 128), np.uint16)
 sparse[:, :, :, :64, :] = 0
 image("lz4_missing", sparse, (1, 1, 1, 32, 32), blosc("lz4", 5, 1), empty_chunks=False)
 stores.append(("lz4_missing", "bridge"))
+
+
+def claimed(name, shape, chunks, places, dtype=np.uint16):
+    # one array that claims `shape` and holds a chunk at each of `places` alone, counted in chunks
+    root = zarr.open_group(os.path.join(folder, name + ".zarr"), mode="w")
+    array = root.create_dataset("0", shape=shape, chunks=chunks, dtype=dtype, compressor=blosc("lz4", 5, 1),
+                                fill_value=0, dimension_separator="/")
+    data = smooth(chunks, dtype) + 1
+    for place in places:
+        array[tuple(slice(at * chunk, min((at + 1) * chunk, size))
+                    for at, chunk, size in zip(place, chunks, shape))] = data[
+                        tuple(slice(0, min(chunk, size - at * chunk)) for at, chunk, size in zip(place, chunks, shape))]
+    names = "tczyx"[5 - len(shape):]
+    root.attrs["multiscales"] = [{"version": "0.4", "datasets": [{"path": "0"}],
+                                  "axes": [{"name": axis, "type": "channel" if axis == "c" else "space"}
+                                           for axis in names]}]
+
+
+# arrays that claim far more than their chunks hold: past 2^64 bytes, with the last chunk over each edge
+claimed("claimed_far", (3, 2**40 + 5, 2**40 + 7), (1, 64, 64), [(0, 0, 0), (1, 9, 2**33), (2, 2**34, 2**34)])
+stores.append(("claimed_far", "bridge -M 200000"))
+# two channels of a million, and a channel between them has no chunk
+claimed("claimed_channels", (10**6, 2, 128, 128), (1, 1, 64, 64), [(3, 0, 0, 1), (999999, 1, 1, 0)])
+stores.append(("claimed_channels", "bridge"))
+# an array with no chunk
+claimed("claimed_empty", (2, 2**40, 2**40), (1, 64, 64), [])
+stores.append(("claimed_empty", "bridge"))
 # chunk keys in folders
 image("lz4_slash", smooth((1, 2, 2, 64, 64), np.uint16), (1, 1, 1, 32, 32), blosc("lz4", 5, 1), separator="/")
 stores.append(("lz4_slash", "bridge"))
@@ -94,6 +124,31 @@ for cname, clevel in (("zstd", 1), ("zstd", 9), ("zlib", 5), ("blosclz", 5)):
     name = "blosc_%s_l%d" % (cname, clevel)
     image(name, smooth((1, 2, 1, 64, 64), np.uint16), (1, 1, 1, 64, 32), blosc(cname, clevel, 1))
     stores.append((name, "bridge"))
+# plain zstd chunks from two releases of libzstd: that in numcodecs, and that in imagecodecs. The shard finds the
+# release that wrote a store. At levels 1 and 3 the two releases code this field in other frames, and at 19 in the same
+y, x = np.meshgrid(np.arange(512), np.arange(512), indexing="ij")
+field = 1000 + 300 * np.sin(x / 9.0) * np.cos(y / 7.0) + rng.integers(0, 2, size=(1, 1, 2, 512, 512))
+for clevel in (1, 3, 19):
+    for library in ("numcodecs", "imagecodecs"):
+        name = "zstd_%s_l%d" % (library, clevel)
+        image(name, field.astype(np.uint16), (1, 1, 1, 512, 512), numcodecs.Zstd(level=clevel))
+        stores.append((name, "bridge"))
+    # the second store takes its chunks from the other library
+    level_folder = os.path.join(folder, name + ".zarr", "0")
+    other_frames = 0
+    for chunk in sorted(os.listdir(level_folder)):
+        if chunk.startswith("."):
+            continue
+        with open(os.path.join(level_folder, chunk), "rb") as handle:
+            frame = handle.read()
+        other = imagecodecs.zstd_encode(bytes(numcodecs.Zstd().decode(frame)), level=clevel)
+        other_frames += other != frame
+        with open(os.path.join(level_folder, chunk), "wb") as handle:
+            handle.write(other)
+    if clevel < 19 and other_frames == 0:
+        print("  FAIL: numcodecs and imagecodecs write the same zstd frames at level %d, and the stores need two "
+              "releases" % clevel)
+        sys.exit(3)
 # an array in F order, which the bridge does not code
 root = zarr.open_group(os.path.join(folder, "order_f.zarr"), mode="w")
 root.create_dataset("0", data=smooth((1, 2, 1, 64, 64), np.uint16), chunks=(1, 1, 1, 64, 64),

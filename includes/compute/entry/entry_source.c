@@ -275,7 +275,10 @@ static long long entry_stack_bytes(const EntrySource *source, unsigned char *out
     return splice_side_taken(&splice, side, error) ? (long long)capacity : -1LL;
 }
 
-static long long entry_source_bytes(const EntrySource *source, unsigned char *out, unsigned long long capacity,
+// The bytes of the source into `out`. A zarr array gives the box from `low` to `high` of its places alone, and every
+// other source its whole array
+static long long entry_source_bytes(const EntrySource *source, const unsigned long long *low,
+                                    const unsigned long long *high, unsigned char *out, unsigned long long capacity,
                                     EngineSideBytes *side, EngineError *error)
 {
     const EngineIngestTools *const tools = entry_ingest_tools();
@@ -301,8 +304,8 @@ static long long entry_source_bytes(const EntrySource *source, unsigned char *ou
         zarr.end = source->extent.sizes[0];
         zarr.out = out;
         zarr.out_capacity = capacity;
-        zarr.low = EMBED_NULL;
-        zarr.high = EMBED_NULL;
+        zarr.low = low;
+        zarr.high = high;
         return zarr_read(&zarr);
     }
     case ENTRY_SOURCE_TIFF:
@@ -418,7 +421,21 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
         platform_cell_released(source, platform_place_g_program_owner);
         return ENGINE_ERROR;
     }
-    const int one_channel = (channel_axis < 0) || (array_extent->sizes[channel_axis] == 1ULL);
+    // A zarr array can claim many channels, and so its read takes the box of the requested one. Every other source
+    // reads its whole array, and the lanes come from the channel's place in it
+    EngineArrayExtent taken = *array_extent;
+    unsigned long long low[ENGINE_ARRAY_RANK];
+    unsigned long long high[ENGINE_ARRAY_RANK];
+    const int boxed = (source->type == ENTRY_SOURCE_ZARR) && (channel_axis >= 0);
+    for (unsigned int axis = 0u; axis < rank; axis += 1u)
+    {
+        const int one = boxed && ((int)axis == channel_axis);
+        low[axis] = one ? request->channel : 0ULL;
+        high[axis] = one ? (low[axis] + 1ULL) : array_extent->sizes[axis];
+        taken.sizes[axis] = high[axis] - low[axis];
+    }
+    const unsigned long long channel_at = boxed ? 0ULL : request->channel;
+    const int one_channel = (channel_axis < 0) || (taken.sizes[channel_axis] == 1ULL);
     if ((array_extent->element_bytes != 1u) && (array_extent->element_bytes != 2u) &&
         (array_extent->element_bytes != 4u) && (array_extent->element_bytes != 8u))
     {
@@ -448,7 +465,7 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
     for (unsigned int axis = rank; axis > 0u; axis -= 1u)
     {
         stride[axis - 1u] = elements;
-        elements *= array_extent->sizes[axis - 1u];
+        elements *= taken.sizes[axis - 1u];
     }
     for (unsigned int target = 0u; ok && (target < 4u); target += 1u)
     {
@@ -475,8 +492,8 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
     unsigned char *const raw = ok ? (unsigned char *)platform_cell_taken(
                                         (embed_word)bytes + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
                                   : EMBED_NULL;
-    ok =
-        ok && (raw != EMBED_NULL) && (entry_source_bytes(source, raw, bytes, request->side, error) == (long long)bytes);
+    ok = ok && (raw != EMBED_NULL) &&
+         (entry_source_bytes(source, low, high, raw, bytes, request->side, error) == (long long)bytes);
     if (ok == 0)
     {
         {
@@ -546,8 +563,7 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
                     for (unsigned long long column = 0ULL; column < extent[3]; column += 1ULL)
                     {
                         const unsigned long long where[4] = {time, depth, row, column};
-                        unsigned long long from =
-                            (channel_axis >= 0) ? ((unsigned long long)request->channel * stride[channel_axis]) : 0ULL;
+                        unsigned long long from = (channel_axis >= 0) ? (channel_at * stride[channel_axis]) : 0ULL;
                         for (unsigned int target = 0u; target < 4u; target += 1u)
                         {
                             from += (placed[target] >= 0) ? (where[target] * stride[placed[target]]) : 0ULL;

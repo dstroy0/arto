@@ -31,12 +31,14 @@ say() {
         echo "  FAIL  $1: $3"
     fi
 }
-while read -r folder answer; do
+while read -r folder answer words; do
     name="${folder%.*}"
     store="$OUT/stores/$folder"
     shard="$OUT/shards/$name.ksh"
     back="$OUT/shards/$name.back"
-    "$ARTO" -k -o "$shard" "$store" > "$OUT/shards/$name.log" 2>&1
+    # the words of a store are words of arto, each split from the next
+    # shellcheck disable=SC2086
+    "$ARTO" $words -k -o "$shard" "$store" > "$OUT/shards/$name.log" 2>&1
     made=$?
     if [ "$answer" = bridge ]; then
         [ "$made" -eq 0 ] && [ -s "$shard" ] && say "$name" pass || say "$name" fail "arto wrote no shard"

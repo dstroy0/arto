@@ -234,9 +234,8 @@ int entry_changes_filed(const char *shard, const EntryParts *parts, const Engine
 {
     EngineSignum last;
     // a store has a file for each leaf, and any other parent is one file (entry_parent_listed)
-    const EntryChangeFolder filed = {folder, side, (parts->parent == KREP_PARENT_ZARR) ? side->leaves : 1ULL, error};
-    // Explicit cast gives the walk the context, which entry_change_filed reads alone
-    return entry_changes_walked(shard, parts, entry_change_filed, (void *)&filed, &last, error);
+    EntryChangeFolder filed = {folder, side, (parts->parent == KREP_PARENT_ZARR) ? side->leaves : 1ULL, error};
+    return entry_changes_walked(shard, parts, entry_change_filed, &filed, &last, error);
 }
 
 unsigned long long entry_changes_counted(const char *shard)

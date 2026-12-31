@@ -521,7 +521,10 @@ static int entry_zarr_sized(const ZarrLayout *layout)
     return ok && (orior_exact_compare(&bytes, &most) <= 0);
 }
 
-int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout, char *array_root, embed_word capacity)
+// The array at `root` and `member` as entry_zarr_describe gives it, with no bound on the bytes that its sizes claim. A
+// shard takes the chunks of an array, and so it needs no such bound
+static int entry_zarr_described(const char *root, const char *member, ZarrLayout *layout, char *array_root,
+                                embed_word capacity)
 {
     EMBED_CALL(memor.set, MemoriaCfg, .dst = layout, .bytes = EMBED_SIZEOF(*layout), .val = 0);
     char path[ENTRY_PATH_CAPACITY];
@@ -604,6 +607,19 @@ int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout
         entry_json_release(&json);
         return 0;
     }
+    for (unsigned int axis = 0u; (ome.rank == layout->extent.rank) && (axis < ome.rank); axis += 1u)
+    {
+        layout->extent.axes[axis] = ome.axes[axis];
+    }
+    return 1;
+}
+
+int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout, char *array_root, embed_word capacity)
+{
+    if (!entry_zarr_described(root, member, layout, array_root, capacity))
+    {
+        return 0;
+    }
     if (!entry_zarr_sized(layout))
     {
         EngineNote engine_note;
@@ -614,10 +630,6 @@ int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout
         mmgr_line_ch(&engine_note.line, '\n');
         engine_note_written(&engine_note);
         return 0;
-    }
-    for (unsigned int axis = 0u; (ome.rank == layout->extent.rank) && (axis < ome.rank); axis += 1u)
-    {
-        layout->extent.axes[axis] = ome.axes[axis];
     }
     return 1;
 }
@@ -658,6 +670,9 @@ static int entry_zarr_axes(const char *axes, unsigned int rank, int *channel_axi
     return ok;
 }
 
+// The most elements of a chunk that has a record (ZARR_SHARD_CHUNK_ELEMENTS_MAX in zarr_shard.c)
+#define ENTRY_ZARR_CHUNK_ELEMENTS_MAX (1ULL << 40u)
+
 // The answer is 1 where the shard's writer codes each chunk of the array again from its image (zarr_shard.c). The
 // array is then zarr v2 or v3, in C order, with no checksum and no inner shards. Its one codec, where it has one, is
 // zstd, zlib, gzip, or blosc of LZ4, zstd, zlib or blosclz streams. An N5 dataset of raw, zlib, gzip or such blosc
@@ -677,10 +692,13 @@ static int entry_zarr_coded(const ZarrLayout *layout, const char *axes, int *cha
              (layout->sharded == 0u) && (chain->crc32c == 0u) &&
              ((chain->count == 0u) || ((chain->count == 1u) && (coder || blosc))) &&
              entry_zarr_axes(axes, layout->extent.rank, channel_axis);
+    unsigned long long elements = 1ULL;
     for (unsigned int axis = 0u; ok && (axis < layout->extent.rank); axis += 1u)
     {
         ok = (layout->order[axis] == axis) && (layout->chunk[axis] != 0ULL) &&
+             (layout->chunk[axis] <= (ENTRY_ZARR_CHUNK_ELEMENTS_MAX / elements)) &&
              (((int)axis != *channel_axis) || (layout->chunk[axis] == 1ULL));
+        elements *= ok ? layout->chunk[axis] : 1ULL;
     }
     const unsigned int bytes = layout->extent.element_bytes;
     return ok && ((bytes == 1u) || (bytes == 2u) || (bytes == 4u) || (bytes == 8u));
@@ -693,7 +711,7 @@ static void entry_zarr_array(EntryZarrWalk *walk)
     char array_root[ENTRY_PATH_CAPACITY];
     int channel_axis = -1;
     const char *const member = (walk->length != 0u) ? walk->relative : EMBED_NULL;
-    const int described = entry_zarr_describe(walk->root, member, &layout, array_root, EMBED_SIZEOF(array_root));
+    const int described = entry_zarr_described(walk->root, member, &layout, array_root, EMBED_SIZEOF(array_root));
     const embed_word stated = (walk->axes != EMBED_NULL) ? EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = walk->axes,
                                                                       .cap = PLATFORM_TEXT_TO_TERMINATOR)
                                                          : 0u;
@@ -734,7 +752,10 @@ static void entry_zarr_array(EntryZarrWalk *walk)
         array->layout = &store->layouts[at];
         array->image = store->images;
         array->channel_axis = channel_axis;
-        store->images += (channel_axis >= 0) ? layout.extent.sizes[channel_axis] : 1ULL;
+        const unsigned long long channels = (channel_axis >= 0) ? layout.extent.sizes[channel_axis] : 1ULL;
+        // the largest word is no image (zarr_shard.c), and the channels of all the arrays must count below it
+        walk->ok = channels < (~0ULL - store->images);
+        store->images += walk->ok ? channels : 0ULL;
     }
     walk->count += 1u;
 }
