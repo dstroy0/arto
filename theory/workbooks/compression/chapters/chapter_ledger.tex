@@ -8370,9 +8370,13 @@ by rows & 3 & 32.73 & 113,792 & the same \\
 
 The load of the machine ran from 17 to 57 in these runs, and so the times hold no weight. The peak is now the room of the code, 2 bytes a value, and the stream. A window takes no room of the lattice, and the room of the code is next. Status: measured.
 
-One run of the whole lattice after the change of the coder gave 23,992,073 bytes. Its stream ended at 16:34, and the machine stopped at 17:58, and so the stop did not cause it. 23 runs since gave the reference. The whole lattice ran 5 times, 3 of them with 64 workers, and the window 4 times. The first 1,024 rows of B05 ran 14 times, with 1 to 64 processors.
+One run of the whole lattice after the change of the coder gave 23,992,073 bytes, against 23,992,067 for the reference. Its stream ended at 16:34. 43 runs since gave the reference. The whole lattice ran 15 times, the window 14 times, and the first 1,024 rows of B05 14 times. The runs used 1 to 64 processors, and 20 of them ran on base 473d281.
 
-In the one stream, strip 0 of each of the three bands of floor 1 is the same, and each of the other 126 strips of floor 1 differs. Strip 0 reads the shared model, and so the shared model is the same. Each other strip takes the shared model and the model of the strip to its left at its first round. A count of the jobs that ended before each drain ended found no drain early in 8 runs. Status: measured, and the cause is open.
+\texttt{build/\allowbreak{}two\_\allowbreak{}pass/\allowbreak{}two\_\allowbreak{}pass\_\allowbreak{}decode.\allowbreak{}c} decodes a stream and holds each block of 64 columns of each row against the file of the lattice. The reference decodes to the file. The long stream decodes to the file but for one value, at row 4,446 and column 4,882. The file holds -8 there, and the stream holds -67,108,872. The two differ in bit 26 alone: 0xFFFFFFF8 against 0xFBFFFFF8.
+
+The coder thus coded the value in its memory, and the rest of the stream follows from that value. The value lies in strip 33 of the band HH of floor 1, at row 1,701 of 2,745. From that round the shared model learns other counts, and so each strip that codes after it differs. Strip 0 of each band is the same, and so its contexts read none of the cells that the value changed.
+
+The machine stopped four times on that day, each time with a bugcheck of its memory. At 10:01 the bugcheck was \texttt{0x12B}, \texttt{FAULTY\_\allowbreak{}HARDWARE\_\allowbreak{}CORRUPTED\_\allowbreak{}PAGE}, with status \texttt{0x\allowbreak{}C00002C4}, a single-bit error in a page. At 10:50 and at 17:58 it was \texttt{0x4E}, \texttt{PFN\_\allowbreak{}LIST\_\allowbreak{}CORRUPT}, and at 14:28 it was \texttt{0x1A}, \texttt{MEMORY\_\allowbreak{}MANAGEMENT}. The flip of bit 26 fits a fault of the memory of the machine, and not a fault of the coder. A test of the memory of the machine settles it. Status: measured.
 
 \section{\texorpdfstring{The crystals of PowerPC equal those of x86-64 (R8)}{The crystals of PowerPC equal those of x86-64 (R8)}}
 
