@@ -570,7 +570,8 @@ static int entry_stage_begun(const char *folder, EntryStage *stage, EngineError 
             entry_directories_remove(stage->files, 1, stage->made);
         }
     }
-    return ENGINE_IO(begun, stage->path, error);
+    // the error comes only where no stage is there, and a stage that is there is thus always one that the caller ends
+    return begun || ENGINE_IO(0, stage->path, error);
 }
 
 // a folder that goes away with all that it holds. `path` is the place of the walk, and `length` its bytes
@@ -657,7 +658,8 @@ static void entry_stage_heard(void *context, const char *name, int folder)
                                   .other = &ENTRY_STAGE_SUFFIX[1], .ci = EMBED_FALSE) != 0);
     if (stage && (stages->count < ENTRY_STAGES_MOST))
     {
-        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = stages->names[stages->count], .src = name, .bytes = length + 1u);
+        (void)EMBED_CALL(cellul.copy, CatenaFinitaCfg, .dst = stages->names[stages->count], .src = name,
+                         .cap = ENTRY_STAGE_NAME);
         stages->count += 1u;
     }
 }
@@ -736,11 +738,12 @@ static int entry_stage_moved(const EntryStage *stage, const char *folder, const 
         unsigned int made = 0u;
         ok = ENGINE_CHECK(entry_stage_member(stage->files, side, *moved, from) &&
                               entry_stage_member(folder, side, *moved, to),
-                          side, error, ENGINE_ERROR_REQUEST) &&
-             ENGINE_IO((entry_directories_make(to, 0, &made) != 0) &&
-                           (platform_file_relocated(from, to) == PLATFORM_MOVE_DONE),
-                       to, error);
-        *moved += ok ? 1ULL : 0ULL;
+                          side, error, ENGINE_ERROR_REQUEST);
+        const int placed = ok && (entry_directories_make(to, 0, &made) != 0) &&
+                           (platform_file_relocated(from, to) == PLATFORM_MOVE_DONE);
+        *moved += placed ? 1ULL : 0ULL;
+        // the answer of the system alone counts a file as moved, and the error comes only where it is not
+        ok = ok && (placed || ENGINE_IO(0, to, error));
     }
     if (!ok && (*moved != 0ULL))
     {
