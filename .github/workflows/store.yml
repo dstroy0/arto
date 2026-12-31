@@ -28,11 +28,11 @@ on:
   workflow_dispatch:
     inputs:
       fault:
-        description: "A fault of the writer for this run alone: none, place or close"
+        description: "A fault of the writer for this run alone: none, place, close or early"
         required: false
         default: none
         type: choice
-        options: [none, place, close]
+        options: [none, place, close, early]
 
 permissions:
   contents: read

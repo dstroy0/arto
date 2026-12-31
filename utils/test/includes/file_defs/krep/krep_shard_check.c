@@ -181,6 +181,25 @@ int krep_store_sealed(const char *path)
     return 0;
 }
 
+// A crystal of its own file is no part of a shard, and the check writes and reads none. The linker of Windows needs
+// each name that krep_io.c calls, and these refuse
+int krep_store_written(const char *path, const void *bytes, unsigned long long size)
+{
+    (void)path;
+    (void)bytes;
+    (void)size;
+    return 0;
+}
+
+int krep_store_taken(const char *path, const unsigned char **bytes, unsigned long long *size, int *mapped)
+{
+    (void)path;
+    *bytes = EMBED_NULL;
+    *size = 0ULL;
+    *mapped = 0;
+    return 0;
+}
+
 int whole_file_put(void *context, const char *bytes, unsigned long long size)
 {
     (void)context;

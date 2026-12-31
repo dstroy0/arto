@@ -5,23 +5,34 @@
 #
 #     python3 -I utils/test/store_fault.py <fault>
 #
-# place: the writer writes each k-file at its own path, and no move puts it there. A stop in the write then leaves a
-#        short crystal under its own name. The checks entry_stop_check and krep_disk_check must fail.
-# close: the writer never closes the file to the device before the move. krep_disk_check must fail. A stop of the
-#        process loses no page of the cache, and so entry_stop_check cannot see this fault.
+# place: the writer writes each k-file at its own path, and no move puts it there. A stop in the write leaves a short
+#        crystal under its own name. The check krep_disk_check must fail. The write of a small crystal takes a few
+#        milliseconds, and a stop of entry_stop_check seldom falls in it.
+#
+# close: the writer never closes the file to the device before the move. The check krep_disk_check must fail. A stop
+#        of the process loses no page of the cache. The check entry_stop_check thus cannot see this fault.
+#
+# early: arto removes the source once it read it, before its crystal is on the disk. A stop in the encode then leaves
+#        no source and no crystal. The check entry_stop_check must fail.
 import os
 import sys
 
 TOP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 KREP_IO = os.path.join(TOP, "deps", "base", "includes", "file_defs", "krep", "krep_io.c")
+ENTRY_CRYSTAL = os.path.join(TOP, "includes", "compute", "entry", "entry_crystal.c")
+SOURCE_READ = "    record->source_read = ok ? 1ULL : 0ULL;\n    const unsigned long long lanes = ok ? entry_lanes(extent) : 0ULL;"
 
+# each fault: the file, the text that it holds once, and the text that takes its place
 FAULTS = {
     "place": [
-        ("beside->file = platform_file_made(beside->part);", "beside->file = platform_file_made(beside->path);"),
-        ("if (platform_file_placed(beside->part, beside->path) == 0)", "if (0)"),
+        (KREP_IO, "beside->file = platform_file_made(beside->part);", "beside->file = platform_file_made(beside->path);"),
+        (KREP_IO, "if (platform_file_placed(beside->part, beside->path) == 0)", "if (0)"),
     ],
     "close": [
-        ("const int closed = platform_file_closed(beside->file);", "const int closed = 1;"),
+        (KREP_IO, "const int closed = platform_file_closed(beside->file);", "const int closed = 1;"),
+    ],
+    "early": [
+        (ENTRY_CRYSTAL, SOURCE_READ, SOURCE_READ + "\n    (void)platform_file_removed(ingest->source);"),
     ],
 }
 
@@ -30,17 +41,16 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in FAULTS:
         print("usage: store_fault.py <%s>" % "|".join(sorted(FAULTS)))
         return 2
-    with open(KREP_IO, "r", encoding="utf-8", newline="") as file:
-        text = file.read()
-    for old, new in FAULTS[sys.argv[1]]:
+    for path, old, new in FAULTS[sys.argv[1]]:
+        with open(path, "r", encoding="utf-8", newline="") as file:
+            text = file.read()
         # each text must stand once. The fault then goes where this file names it and nowhere else
         if text.count(old) != 1:
-            print("  FAIL  fault %s: '%s' stands %d times in krep_io.c" % (sys.argv[1], old, text.count(old)))
+            print("  FAIL  fault %s: '%s' stands %d times in %s" % (sys.argv[1], old, text.count(old), path))
             return 1
-        text = text.replace(old, new)
-    with open(KREP_IO, "w", encoding="utf-8", newline="") as file:
-        file.write(text)
-    print("  fault %s is in %s" % (sys.argv[1], KREP_IO))
+        with open(path, "w", encoding="utf-8", newline="") as file:
+            file.write(text.replace(old, new))
+        print("  fault %s is in %s" % (sys.argv[1], path))
     return 0
 
 

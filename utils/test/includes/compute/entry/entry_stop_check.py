@@ -100,19 +100,29 @@ def main():
     source_written(source, *shape)
     print("        source: %d x %d x %d samples, %d bytes" % (*shape, os.path.getsize(source)))
 
-    # one whole run gives the length of a run, and the name of its crystal
+    # One whole run gives the length of a run, the time of its first k-file and the name of its crystal. The check
+    # looks at the folder each millisecond while the run lasts
     shutil.copyfile(source, os.path.join(run, "source.npy"))
     begun = time.perf_counter()
-    if not arto_ran(arto, run, "-q", "-a", "zyx", "source.npy"):
+    process = subprocess.Popen(
+        [arto, "-q", "-a", "zyx", "source.npy"], cwd=run, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    first_write = None
+    while process.poll() is None:
+        if first_write is None and any(name != "source.npy" for name in os.listdir(run)):
+            first_write = time.perf_counter() - begun
+        time.sleep(0.001)
+    span = time.perf_counter() - begun
+    if process.returncode != 0:
         print("  FAIL  a whole run of arto failed")
         return 1
-    span = time.perf_counter() - begun
+    first_write = span if first_write is None else first_write
     crystals = [name for name in os.listdir(run) if name.endswith(".kcr")]
     if not crystals or os.path.exists(os.path.join(run, "source.npy")):
         print("  FAIL  a whole run left no crystal or kept its source")
         return 1
     crystal = crystals[0]
-    print("        a whole run: %.0f us, crystal %s" % (span * 1e6, crystal))
+    print("        a whole run: %.0f us, its first k-file at %.0f us, crystal %s" % (span * 1e6, first_write * 1e6, crystal))
 
     failed = 0
     # the count of each state: 2 x source there + crystal there
@@ -124,8 +134,14 @@ def main():
     for stop in range(1, stops + 1):
         folder_cleared(run)
         shutil.copyfile(source, os.path.join(run, "source.npy"))
-        # the stops lie at even steps over the run, and a little past its end
-        delay = (span * stop) / stops + span / (2 * stops)
+        # The first half of the stops lie at even steps over the run. The second half lie at even steps from its first
+        # k-file to a little past its end. The writes take a small part of a run
+        half = stops // 2
+        if stop <= half:
+            delay = (span * stop) / half
+        else:
+            window = span - first_write
+            delay = first_write + (window * (stop - half)) / (stops - half) + window / (2 * (stops - half))
         process = subprocess.Popen(
             [arto, "-q", "-a", "zyx", "source.npy"], cwd=run, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
