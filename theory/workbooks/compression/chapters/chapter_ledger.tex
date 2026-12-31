@@ -8376,7 +8376,9 @@ One run of the whole lattice after the change of the coder gave 23,992,073 bytes
 
 The coder thus coded the value in its memory, and the rest of the stream follows from that value. The value lies in strip 33 of the band HH of floor 1, at row 1,701 of 2,745. From that round the shared model learns other counts, and so each strip that codes after it differs. Strip 0 of each band is the same, and so its contexts read none of the cells that the value changed.
 
-The machine stopped four times on that day, each time with a bugcheck of its memory. At 10:01 the bugcheck was \texttt{0x12B}, \texttt{FAULTY\_\allowbreak{}HARDWARE\_\allowbreak{}CORRUPTED\_\allowbreak{}PAGE}, with status \texttt{0x\allowbreak{}C00002C4}, a single-bit error in a page. At 10:50 and at 17:58 it was \texttt{0x4E}, \texttt{PFN\_\allowbreak{}LIST\_\allowbreak{}CORRUPT}, and at 14:28 it was \texttt{0x1A}, \texttt{MEMORY\_\allowbreak{}MANAGEMENT}. The flip of bit 26 fits a fault of the memory of the machine, and not a fault of the coder. A test of the memory of the machine settles it. Status: measured.
+The machine stopped four times on that day, each time with a bugcheck of its memory. At 10:01 the bugcheck was \texttt{0x12B}, \texttt{FAULTY\_\allowbreak{}HARDWARE\_\allowbreak{}CORRUPTED\_\allowbreak{}PAGE}, with status \texttt{0x\allowbreak{}C00002C4}, a single-bit error in a page. At 10:50 and at 17:58 it was \texttt{0x4E}, \texttt{PFN\_\allowbreak{}LIST\_\allowbreak{}CORRUPT}, and at 14:28 it was \texttt{0x1A}, \texttt{MEMORY\_\allowbreak{}MANAGEMENT}.
+
+The decode proves the flip of bit 26 in one value, and that the coder coded the value in its memory. It does not prove what flipped the bit. A fault of the memory of the machine is the likely cause, from the four bugchecks. A stray write of a program can also flip one bit. A test of the memory of the machine settles it. Status: measured.
 
 \section{\texorpdfstring{The crystals of PowerPC equal those of x86-64 (R8)}{The crystals of PowerPC equal those of x86-64 (R8)}}
 

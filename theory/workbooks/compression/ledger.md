@@ -6215,9 +6215,11 @@ of the cells that the value changed.
 
 The machine stopped four times on that day, each time with a bugcheck of its memory. At 10:01 the bugcheck was
 `0x12B`, `FAULTY_HARDWARE_CORRUPTED_PAGE`, with status `0xC00002C4`, a single-bit error in a page. At 10:50 and at
-17:58 it was `0x4E`, `PFN_LIST_CORRUPT`, and at 14:28 it was `0x1A`, `MEMORY_MANAGEMENT`. The flip of bit 26 fits a
-fault of the memory of the machine, and not a fault of the coder. A test of the memory of the machine settles it.
-Status: measured.
+17:58 it was `0x4E`, `PFN_LIST_CORRUPT`, and at 14:28 it was `0x1A`, `MEMORY_MANAGEMENT`.
+
+The decode proves the flip of bit 26 in one value, and that the coder coded the value in its memory. It does not
+prove what flipped the bit. A fault of the memory of the machine is the likely cause, from the four bugchecks. A stray
+write of a program can also flip one bit. A test of the memory of the machine settles it. Status: measured.
 
 ## The crystals of PowerPC equal those of x86-64 (R8)
 
