@@ -23,7 +23,16 @@ on:
       - "ui/arto/**"
       - "utils/test/**"
       - ".github/workflows/store.yml"
+  # A run by hand can put one known fault into this copy of the writer (utils/test/store_fault.py). Each check that the
+  # fault names must then fail, and the job goes on past a failure to run each check
   workflow_dispatch:
+    inputs:
+      fault:
+        description: "A fault of the writer for this run alone: none, place or close"
+        required: false
+        default: none
+        type: choice
+        options: [none, place, close]
 
 permissions:
   contents: read
@@ -46,11 +55,21 @@ jobs:
         with:
           submodules: true
 
+      # the fault goes through the environment, and so its text cannot run as a command
+      - name: Fault
+        if: ${{ inputs.fault != '' && inputs.fault != 'none' }}
+        shell: bash
+        env:
+          FAULT: ${{ inputs.fault }}
+        run: '"$(command -v python3 || command -v python)" -I utils/test/store_fault.py "$FAULT"'
+
       - name: krep_disk_check
+        continue-on-error: ${{ inputs.fault != '' && inputs.fault != 'none' }}
         shell: bash
         run: bash utils/test/includes/file_defs/krep/krep_disk_check.sh
 
       - name: krep_shard_check
+        continue-on-error: ${{ inputs.fault != '' && inputs.fault != 'none' }}
         shell: bash
         run: bash utils/test/includes/file_defs/krep/krep_shard_check.sh
 
@@ -59,6 +78,7 @@ jobs:
         run: bash ui/arto/build_arto.sh
 
       - name: entry_stop_check
+        continue-on-error: ${{ inputs.fault != '' && inputs.fault != 'none' }}
         shell: bash
         run: |
           arto=build/arto/arto

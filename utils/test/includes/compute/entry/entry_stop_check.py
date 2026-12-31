@@ -117,6 +117,10 @@ def main():
     failed = 0
     # the count of each state: 2 x source there + crystal there
     counts = [0, 0, 0, 0]
+    # The stops that found arto still at work, and of those the stops that found a k-file of the run in the folder. A
+    # fast machine can put every stop before the write or after the end, and these counts show that
+    working = 0
+    writing = 0
     for stop in range(1, stops + 1):
         folder_cleared(run)
         shutil.copyfile(source, os.path.join(run, "source.npy"))
@@ -126,6 +130,10 @@ def main():
             [arto, "-q", "-a", "zyx", "source.npy"], cwd=run, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         time.sleep(delay)
+        if process.poll() is None:
+            working += 1
+            names = os.listdir(run)
+            writing += int(any(name.startswith(crystal) or name.endswith(".writing") for name in names))
         process.kill()
         process.wait()
         source_there = same_bytes(source, os.path.join(run, "source.npy"))
@@ -143,6 +151,13 @@ def main():
         "        stops: %d with the source alone, %d with both, %d with the crystal alone, %d with neither"
         % (counts[2], counts[3], counts[1], counts[0])
     )
+    print(
+        "        stops before arto ended: %d of %d, and %d of them with a k-file of the run in the folder"
+        % (working, stops, writing)
+    )
+    if writing == 0:
+        failed = 1
+        print("  FAIL  stop: no stop fell in a write, and so the stops checked no write")
     if failed == 0 and counts[0] == 0:
         print("  pass  stop: each of %d stops of a compress left the source or a whole crystal" % stops)
     else:
