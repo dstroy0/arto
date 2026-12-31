@@ -60,6 +60,8 @@ static unsigned int s_stop_after;
 static int s_stopped;
 // the call that fails, 0 for none
 static unsigned int s_failing;
+// the file whose remove fails where the call that fails is the remove
+static const char *s_failing_name = "";
 
 static void check_logged(unsigned int event)
 {
@@ -200,9 +202,15 @@ static int check_folder_synced(const char *path)
     return s_failing != CHECK_FOLDER;
 }
 
+// the file at `path` taken away. The remove of s_failing_name fails where the remove is the call that fails, and it
+// then leaves the file
 static int check_file_removed(const char *path)
 {
     CheckFile *const file = check_step(CHECK_REMOVED) ? check_found(path) : EMBED_NULL;
+    if ((s_failing == CHECK_REMOVED) && check_named(path, s_failing_name))
+    {
+        return 0;
+    }
     if (file != EMBED_NULL)
     {
         file->used = 0;
@@ -473,6 +481,72 @@ static int check_stops(int old, unsigned int *stops)
     return holds;
 }
 
+// The most steps of a write over a sealed crystal. A seal puts each of its leaves as a step of its own
+#define CHECK_SEAL_STEPS 4096u
+
+// the seals of the old crystal and of the new one
+static CheckFile s_seal_old;
+static CheckFile s_seal_new;
+
+// A whole write with a seal of `count` bytes of `bytes` puts a seal beside them. That seal goes into `seal`. The result
+// is 1, or 0 where the write fails
+static int check_seal_made(const unsigned char *bytes, unsigned long long count, CheckFile *seal)
+{
+    check_reset(0u, 0u);
+    krep_disk_sealing(1);
+    const int wrote = krep_store_written("out/x.kcr", bytes, count);
+    krep_disk_sealing(0);
+    const CheckFile *const file = check_found("out/x.kcr.ksg");
+    if ((wrote == 0) || (file == EMBED_NULL))
+    {
+        return 0;
+    }
+    *seal = *file;
+    return 1;
+}
+
+// the old crystal and its seal put at the place before the run, with no step of the run
+static void check_old_sealed_placed(void)
+{
+    check_old_placed();
+    CheckFile *const seal = check_fresh("out/x.kcr.ksg");
+    (void)check_added(seal, s_seal_old.bytes, s_seal_old.size);
+}
+
+// A write goes over the old crystal and its seal, with a seal where `sealed` is 1. It stops after each step in turn. With
+// no seal, a stop leaves the old crystal with its seal or none, or the new one with none. With a seal, a stop leaves the
+// old crystal with its seal, or the new one beside the old seal or its own. The count in `between` is of the stops
+// between the two steps. These leave a crystal beside no seal or the old seal
+static int check_seal_stops(int sealed, unsigned int *stops, unsigned int *between)
+{
+    int holds = 1;
+    *stops = 0u;
+    *between = 0u;
+    int stopped = 1;
+    for (unsigned int after = 1u; stopped && (after < CHECK_SEAL_STEPS); after += 1u)
+    {
+        check_reset(0u, 0u);
+        check_old_sealed_placed();
+        s_stop_after = after;
+        krep_disk_sealing(sealed);
+        (void)krep_store_written("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
+        krep_disk_sealing(0);
+        const int old_file = check_holds("out/x.kcr", s_old, EMBED_SIZEOF(s_old));
+        const int new_file = check_holds("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
+        const int old_seal = check_holds("out/x.kcr.ksg", s_seal_old.bytes, s_seal_old.size);
+        const int new_seal = check_holds("out/x.kcr.ksg", s_seal_new.bytes, s_seal_new.size);
+        const int no_seal = check_found("out/x.kcr.ksg") == EMBED_NULL;
+        const int left = (sealed != 0) ? ((old_file && old_seal) || (new_file && (old_seal || new_seal)))
+                                       : ((old_file && (old_seal || no_seal)) || (new_file && no_seal));
+        holds = holds && left;
+        *stops += (s_stopped != 0) ? 1u : 0u;
+        *between += ((sealed != 0) ? (new_file && old_seal) : (old_file && no_seal)) ? 1u : 0u;
+        stopped = s_stopped;
+    }
+    // the last write ran whole: it leaves the new crystal with its own seal, or with none
+    return holds && !stopped;
+}
+
 // A shard of one part written, and its write stopped after each of its steps in turn. Each stop must leave no shard at
 // the place or the whole shard
 static int check_shard_stops(unsigned int *stops, unsigned long long *whole_bytes)
@@ -511,11 +585,15 @@ int program_main(int argc, char **argv)
     (void)argv;
     check_filled();
 
-    static const unsigned int written[5] = {CHECK_MADE, CHECK_PUT, CHECK_CLOSED, CHECK_PLACED, CHECK_FOLDER};
+    // a write with no seal takes away the old seal before the crystal goes into its place, and it finds none here
+    static const unsigned int written[6] = {CHECK_MADE,   CHECK_PUT,   CHECK_CLOSED,
+                                            CHECK_REMOVED, CHECK_PLACED, CHECK_FOLDER};
     check_reset(0u, 0u);
     const int wrote = krep_store_written("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
-    check_line("write", "a crystal goes beside its place, to the device, into its place, then its folder's names",
-               wrote && check_events(written, 5u));
+    check_line("write",
+               "a crystal goes beside its place and to the device, the old seal goes, then the crystal goes into its "
+               "place, then its folder's names",
+               wrote && check_events(written, 6u));
     check_line("write", "the place holds the crystal, the folder synced is its folder, and no other file stays",
                check_holds("out/x.kcr", s_new, EMBED_SIZEOF(s_new)) && check_named(s_folder, "out") &&
                    (check_files() == 1u));
@@ -547,6 +625,34 @@ int program_main(int argc, char **argv)
     check_reset(0u, CHECK_FOLDER);
     const int unsynced = krep_store_written("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
     check_line("refuse", "a sync of the folder that fails gives 0", unsynced == 0);
+
+    const int seals = check_seal_made(s_old, EMBED_SIZEOF(s_old), &s_seal_old) &&
+                      check_seal_made(s_new, EMBED_SIZEOF(s_new), &s_seal_new) &&
+                      ((s_seal_old.size != s_seal_new.size) ||
+                       (EMBED_CALL(memor.cmp, MemoriaCfg, .src = s_seal_old.bytes, .other = s_seal_new.bytes,
+                                   .bytes = (embed_word)s_seal_old.size) != 0));
+    check_reset(0u, 0u);
+    check_old_sealed_placed();
+    const int unsealed = krep_store_written("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
+    check_line("seal", "a write with no seal over a sealed crystal leaves the new crystal and no seal",
+               seals && unsealed && check_holds("out/x.kcr", s_new, EMBED_SIZEOF(s_new)) &&
+                   (check_found("out/x.kcr.ksg") == EMBED_NULL) && (check_files() == 1u));
+    unsigned int between = 0u;
+    check_line("seal",
+               "a stop after each step of a write with no seal leaves the old crystal with its seal or none, or the new "
+               "one with none",
+               seals && check_seal_stops(0, &stops, &between) && (stops != 0u) && (between != 0u));
+    check_line("seal",
+               "a stop after each step of a write with a seal leaves the old crystal with its seal, or the new one beside "
+               "the old seal or its own",
+               seals && check_seal_stops(1, &stops, &between) && (stops != 0u) && (between != 0u));
+    check_reset(0u, CHECK_REMOVED);
+    s_failing_name = "out/x.kcr.ksg";
+    check_old_sealed_placed();
+    const int unremoved = krep_store_written("out/x.kcr", s_new, EMBED_SIZEOF(s_new));
+    check_line("refuse", "a seal that does not go gives 0 and leaves the old crystal, its seal and no file beside them",
+               seals && (unremoved == 0) && check_holds("out/x.kcr", s_old, EMBED_SIZEOF(s_old)) &&
+                   check_holds("out/x.kcr.ksg", s_seal_old.bytes, s_seal_old.size) && (check_files() == 2u));
 
     unsigned long long shard_bytes = 0ULL;
     check_line("shard", "a stop after each step of a shard leaves no shard or the whole one",
