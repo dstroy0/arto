@@ -14,10 +14,14 @@
 #
 # early: arto removes the source once it read it, before its crystal is on the disk. A stop in the encode then leaves
 #        no source and no crystal. The check entry_stop_check must fail.
+#
+# shard: the walk of a shard takes a first tag of any place as the tag of the part at its place. The check
+#        krep_shard_check must fail its row of a tag of another place.
 import os
 import sys
 
 TOP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+WHOLE_FILE = os.path.join(TOP, "deps", "export", "includes", "base", "whole_file", "whole_file.c")
 KREP_IO = os.path.join(TOP, "deps", "base", "includes", "file_defs", "krep", "krep_io.c")
 ENTRY_CRYSTAL = os.path.join(TOP, "includes", "compute", "entry", "entry_crystal.c")
 SOURCE_READ = "    record->source_read = ok ? 1ULL : 0ULL;\n    const unsigned long long lanes = ok ? entry_lanes(extent) : 0ULL;"
@@ -25,14 +29,18 @@ SOURCE_READ = "    record->source_read = ok ? 1ULL : 0ULL;\n    const unsigned l
 # each fault: the file, the text that it holds once, and the text that takes its place
 FAULTS = {
     "place": [
-        (KREP_IO, "beside->file = platform_file_made(beside->part);", "beside->file = platform_file_made(beside->path);"),
-        (KREP_IO, "if (platform_file_placed(beside->part, beside->path) == 0)", "if (0)"),
+        (WHOLE_FILE, "writing->file = platform_file_made(writing->part);",
+         "writing->file = platform_file_made(writing->path);"),
+        (WHOLE_FILE, "ok = platform_file_placed(writing->part, writing->path);", "ok = 1;"),
     ],
     "close": [
-        (KREP_IO, "const int closed = platform_file_closed(beside->file);", "const int closed = 1;"),
+        (WHOLE_FILE, "ok = platform_file_closed(writing->file) && ok;", "ok = (writing->file >= 0) && ok;"),
     ],
     "early": [
         (ENTRY_CRYSTAL, SOURCE_READ, SOURCE_READ + "\n    (void)platform_file_removed(ingest->source);"),
+    ],
+    "shard": [
+        (KREP_IO, "(tag[1] != 0ULL) && (tag[2] == at) &&", "(tag[1] != 0ULL) &&"),
     ],
 }
 

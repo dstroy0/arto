@@ -28,11 +28,11 @@ on:
   workflow_dispatch:
     inputs:
       fault:
-        description: "A fault of the writer for this run alone: none, place, close or early"
+        description: "A fault of the writer for this run alone: none, place, close, early or shard"
         required: false
         default: none
         type: choice
-        options: [none, place, close, early]
+        options: [none, place, close, early, shard]
 
 permissions:
   contents: read
@@ -55,6 +55,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+
+      # the file system of the folder where the checks write, as the system names it
+      - name: File system
+        shell: bash
+        run: |
+          case "$(uname -s)" in
+          Linux) df -T "$GITHUB_WORKSPACE" ;;
+          Darwin) device="$(df "$GITHUB_WORKSPACE" | awk 'NR == 2 {print $1}')"; mount | grep "^$device on" ;;
+          *) powershell -NoProfile -Command "Get-Volume -DriveLetter '$(cygpath -w "$GITHUB_WORKSPACE" | cut -c1)' | Format-List DriveLetter, FileSystem, FileSystemType" ;;
+          esac
 
       # the fault goes through the environment, and so its text cannot run as a command
       - name: Fault
