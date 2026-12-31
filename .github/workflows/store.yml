@@ -38,7 +38,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: store-${{ github.ref }}
+  # a run with a fault is a group of its own, and so it stops no run of the plain tree
+  group: store-${{ github.ref }}-${{ inputs.fault || 'none' }}
   cancel-in-progress: true
 
 jobs:
