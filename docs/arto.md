@@ -25,7 +25,9 @@ The flag `-p` with any call gives the time of each phase after the run. The flag
 
 The crystal of a source takes its modify time and its mode, and `-d` gives them to each file it writes. A source goes once its crystal checks and the bridge writes it again byte for byte. A format with no bridge keeps its source. The flag `-k` keeps each source, and `-m` and `-n` keep it too.
 
-A `-d` writes its files into a new folder, `.<process>.writing`, inside the folder that takes them. They move to their places when each of them is whole, over any file of the same name. A `-d` that fails before the moves leaves the folder as it was.
+A `-d` writes its files into a new folder, `.<process>.<turn>.writing`, inside the folder that takes them. They move to their places when each of them is whole, over any file of the same name. A `-d` that fails before the moves leaves the folder as it was. The volume needs room for the old files and the new ones for that time.
+
+A `-d` that a kill stops leaves its new folder. The next `-d` into the same place that ends well takes it away, and says so. It never takes away the folder of a `-d` that still runs. Where the system refuses a move after others, arto names the file and the folder that holds the rest. Run `-d` again after you remove the cause.
 
 Two names can be one file on a system. Windows and macOS take `Scan` and `scan` as one. arto then ends with 1, names the second file and writes none. The crystal stays whole, and `-d` on Linux gives both files back.
 

@@ -528,9 +528,13 @@ extern "C"
     // The parent's members of an open view written under `folder`, each name kept inside it. `heard`, where not
     // EMBED_NULL, takes the word of each member once its file is whole.
     //
-    // With no `heard`, the files go into a new folder in `folder` first, `.<process>.writing`. They move to their
-    // places when each of them is whole. A call that fails before the moves thus leaves each file under `folder` as it
-    // was. Two members that are one file on the system make the call fail, and a note names the second
+    // With no `heard`, the files go into a new folder in `folder` first, `.<process>.<turn>.writing`. They move to
+    // their places when each of them is whole. A call that fails before the moves thus leaves each file under `folder`
+    // as it was. Two members that are one file on the system make the call fail, and a note names the second.
+    //
+    // A move that the system refuses can come after others. The files not yet in their places then stay in the new
+    // folder, and a note names it. A call that ends well takes away such a folder of a process that ended, and never
+    // one whose process still holds its lock
     int entry_parent_filed(const EngineView *view, const char *folder, const EntryFileHeard *heard, EngineError *error);
 
 #define ENTRY_SHARD_SUFFIX ".ksh"

@@ -452,8 +452,8 @@ static int entry_member_alone(const EntryParentFolder *folder, const char *name,
         engine_note_begun(&engine_note);
         mmgr_line_put(&engine_note.line, "  the member ");
         (void)mmgr_line_put_n(&engine_note.line, name, (embed_word)name_length);
-        mmgr_line_put(&engine_note.line, " and one before it are one file on this system. The crystal is whole, and a "
-                                         "system that keeps the two names apart, as Linux does, gives each back\n");
+        mmgr_line_put(&engine_note.line, " and one before it are one file on this system. The crystal is whole. Two "
+                                         "names that differ, such as A and a, each come back with -d on Linux\n");
         engine_note_written(&engine_note);
     }
     return ENGINE_CHECK(alone, name, folder->error, ENGINE_ERROR_REQUEST);
@@ -491,34 +491,195 @@ static int entry_member_filed(void *context, const char *name, unsigned long lon
            ((folder->heard == EMBED_NULL) || folder->heard->placed(folder->heard->context, member, 0ULL, count));
 }
 
-// The new folder that a load writes its files into, inside the folder that takes them. Both thus lie on one volume.
-// `made` counts the folders that the load made for it
+// The new folder that a load writes its files into, inside the folder that takes them. Both thus lie on one volume. Its
+// name is `.<process>.<turn>.writing`. It holds a file `lock` and a folder `files`. The load holds the lock of that file
+// until its end, and the system gives the lock back when the process ends by any cause. A stage whose lock is free thus
+// has no writer
 typedef struct
 {
     char path[ENTRY_PATH_CAPACITY];
+    char files[ENTRY_PATH_CAPACITY];
+    char lock_path[ENTRY_PATH_CAPACITY];
+    long long lock;
+    // the folders that the load made, the two of the stage and each one above them that was not there
     unsigned int made;
 } EntryStage;
 
-// The stage of this process under `folder` made. 1, or 0 with the error set and no folder left. A path that is there
-// already is not a stage of this load, and the call does not touch it
+#define ENTRY_STAGE_SUFFIX ".writing"
+#define ENTRY_STAGE_FOLDERS 2u
+// the turns that a load tries for a name that is not there
+#define ENTRY_STAGE_TURNS 100u
+// the stages of one folder that a load looks at, and the bytes of the name of one at most
+#define ENTRY_STAGES_MOST 16u
+#define ENTRY_STAGE_NAME 64u
+
+// the three paths of the stage `name` under `folder`. 1, or 0 where one does not fit
+static int entry_stage_named(EntryStage *stage, const char *folder, const char *name)
+{
+    return entry_joined(stage->path, EMBED_SIZEOF(stage->path), folder, name) &&
+           entry_joined(stage->files, EMBED_SIZEOF(stage->files), stage->path, "files") &&
+           entry_joined(stage->lock_path, EMBED_SIZEOF(stage->lock_path), stage->path, "lock");
+}
+
+static void entry_stage_said(const char *path, const char *what)
+{
+    EngineNote engine_note;
+    engine_note_begun(&engine_note);
+    mmgr_line_put(&engine_note.line, "  ");
+    mmgr_line_put(&engine_note.line, path);
+    mmgr_line_put(&engine_note.line, what);
+    engine_note_written(&engine_note);
+}
+
+// A stage of this load made under `folder`, with its lock taken. 1, or 0 with the error set and no folder of it left
 static int entry_stage_begun(const char *folder, EntryStage *stage, EngineError *error)
 {
     stage->made = 0u;
-    VerbaLinea line = mmgr_line_over(stage->path, EMBED_SIZEOF(stage->path));
-    mmgr_line_put(&line, folder);
-    mmgr_line_put(&line, "/.");
-    mmgr_line_decimal(&line, platform_process_id(), 1u);
-    mmgr_line_put(&line, ".writing");
-    const int formed = mmgr_line_ok(&line);
-    (void)mmgr_line_finish(&line);
-    const int ok = ENGINE_CHECK(formed, folder, error, ENGINE_ERROR_REQUEST) &&
-                   ENGINE_IO(!entry_exists(stage->path) && (entry_directories_make(stage->path, 1, &stage->made) != 0),
-                             stage->path, error);
-    if (!ok)
+    int named = 0;
+    for (unsigned int turn = 0u; !named && (turn < ENTRY_STAGE_TURNS); turn += 1u)
     {
-        entry_directories_remove(stage->path, 1, stage->made);
+        char name[ENTRY_STAGE_NAME];
+        VerbaLinea line = mmgr_line_over(name, EMBED_SIZEOF(name));
+        mmgr_line_ch(&line, '.');
+        mmgr_line_decimal(&line, platform_process_id(), 1u);
+        mmgr_line_ch(&line, '.');
+        mmgr_line_decimal(&line, turn, 1u);
+        mmgr_line_put(&line, ENTRY_STAGE_SUFFIX);
+        (void)mmgr_line_finish(&line);
+        // a path that does not fit ends the search, and any other that is there belongs to another load
+        if (!ENGINE_CHECK(entry_stage_named(stage, folder, name), folder, error, ENGINE_ERROR_REQUEST))
+        {
+            return 0;
+        }
+        named = !entry_exists(stage->path);
+    }
+    const int ok = ENGINE_IO(named, stage->path, error) &&
+                   ENGINE_IO(entry_directories_make(stage->files, 1, &stage->made) != 0, stage->files, error) &&
+                   ENGINE_IO((platform_file_written(stage->lock_path, stage->lock_path, 0ULL) != 0) &&
+                                 (platform_file_locked(stage->lock_path, &stage->lock) != 0),
+                             stage->lock_path, error);
+    if (!ok && named)
+    {
+        (void)platform_file_removed(stage->lock_path);
+        entry_directories_remove(stage->files, 1, stage->made);
     }
     return ok;
+}
+
+// a folder that goes away with all that it holds. `path` is the place of the walk, and `length` its bytes
+typedef struct
+{
+    char path[ENTRY_PATH_CAPACITY];
+    embed_word length;
+} EntryTree;
+
+static void entry_tree_removed(EntryTree *tree);
+
+// One entry of the folder at the place of the walk removed. A link goes, and what it names stays
+static void entry_tree_heard(void *context, const char *name, int folder)
+{
+    EntryTree *const tree = (EntryTree *)context;
+    const embed_word above = tree->length;
+    VerbaLinea line = mmgr_line_over(&tree->path[above], EMBED_SIZEOF(tree->path) - above);
+    mmgr_line_ch(&line, '/');
+    mmgr_line_put(&line, name);
+    const int formed = mmgr_line_ok(&line);
+    const embed_word added = mmgr_line_finish(&line);
+    if (formed)
+    {
+        tree->length = above + added;
+        if ((folder != 0) && !platform_path_linked(tree->path))
+        {
+            entry_tree_removed(tree);
+        }
+        else
+        {
+            (void)platform_file_removed(tree->path);
+        }
+    }
+    tree->length = above;
+    tree->path[above] = '\0';
+}
+
+// The folder at the place of the walk removed with all that it holds. Each folder below it is one call deeper, and the
+// room of a path bounds that depth
+static void entry_tree_removed(EntryTree *tree)
+{
+    (void)platform_folder_listed(tree->path, entry_tree_heard, tree);
+    (void)platform_folder_removed(tree->path);
+}
+
+static void entry_folder_cleared(const char *path)
+{
+    EntryTree tree;
+    tree.length = EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = path, .cap = PLATFORM_TEXT_TO_TERMINATOR);
+    if (tree.length < EMBED_SIZEOF(tree.path))
+    {
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = tree.path, .src = path, .bytes = tree.length + 1u);
+        entry_tree_removed(&tree);
+    }
+}
+
+// The files of the stage and its lock taken away, and the stage with them. `made` of the folders above and in it go
+// too, where they are empty
+static void entry_stage_cleared(EntryStage *stage, unsigned int made)
+{
+    entry_folder_cleared(stage->files);
+    // Windows removes no file that a handle holds, and so the lock goes back first
+    platform_file_unlocked(stage->lock);
+    (void)platform_file_removed(stage->lock_path);
+    entry_directories_remove(stage->files, 1, made);
+}
+
+// the names of the stages in a folder
+typedef struct
+{
+    char names[ENTRY_STAGES_MOST][ENTRY_STAGE_NAME];
+    unsigned int count;
+} EntryStages;
+
+static void entry_stage_heard(void *context, const char *name, int folder)
+{
+    EntryStages *const stages = (EntryStages *)context;
+    const embed_word length = EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = name, .cap = PLATFORM_TEXT_TO_TERMINATOR);
+    // the name of a stage is a dot, then digits and dots alone up to its suffix
+    const embed_word digits =
+        EMBED_CALL(cellul.span, CatenaFinitaCfg, .src = name, .cap = PLATFORM_TEXT_TO_TERMINATOR, .other = ".0123456789");
+    const int stage = (folder != 0) && (name[0] == '.') && (digits > 2u) && (length < ENTRY_STAGE_NAME) &&
+                      (EMBED_CALL(cellul.eq, CatenaFinitaCfg, .src = &name[digits], .cap = PLATFORM_TEXT_TO_TERMINATOR,
+                                  .other = &ENTRY_STAGE_SUFFIX[1], .ci = EMBED_FALSE) != 0);
+    if (stage && (stages->count < ENTRY_STAGES_MOST))
+    {
+        EMBED_CALL(memor.cpy, MemoriaCfg, .dst = stages->names[stages->count], .src = name, .bytes = length + 1u);
+        stages->count += 1u;
+    }
+}
+
+// The stages that other loads left under `folder`, after a load that ended well. One whose lock is free goes away, as
+// its writer ended before its files were in their places. One whose lock another process holds, or that has no lock,
+// stays. A note names each of them
+static void entry_stages_swept(const char *folder)
+{
+    EntryStages stages;
+    stages.count = 0u;
+    (void)platform_folder_listed(folder, entry_stage_heard, &stages);
+    for (unsigned int at = 0u; at < stages.count; at += 1u)
+    {
+        EntryStage stage;
+        if (!entry_stage_named(&stage, folder, stages.names[at]))
+        {
+            continue;
+        }
+        if (platform_file_locked(stage.lock_path, &stage.lock) != 0)
+        {
+            entry_stage_said(stage.path, ": a write of arto that stopped left this folder, and arto takes it away\n");
+            entry_stage_cleared(&stage, ENTRY_STAGE_FOLDERS);
+        }
+        else
+        {
+            entry_stage_said(stage.path, ": the folder of another write of arto that can still run, and it stays\n");
+        }
+    }
 }
 
 // The path of member `member` of `side` under `folder` into `path`. 1, or 0 where it does not form
@@ -531,59 +692,67 @@ static int entry_stage_member(const char *folder, const EngineSideBytes *side, u
 }
 
 // Each file of the stage moved to its place under `folder`, over any file there. No file moves where a folder is at
-// the place of a member. A move that the system refuses ends the moves, and the files before it are then in their
-// places. 1, or 0 with the error set
+// the place of a member. A move that the system refuses ends the moves. `*moved` counts the files in their places. 1,
+// or 0 with the error set
 static int entry_stage_moved(const EntryStage *stage, const char *folder, const EngineSideBytes *side,
-                             unsigned long long files, EngineError *error)
+                             unsigned long long files, unsigned long long *moved, EngineError *error)
 {
     char from[ENTRY_PATH_CAPACITY];
     char to[ENTRY_PATH_CAPACITY];
     int ok = 1;
     for (unsigned long long member = 0ULL; ok && (member < files); member += 1ULL)
     {
-        ok = ENGINE_CHECK(entry_stage_member(folder, side, member, to), side, error, ENGINE_ERROR_REQUEST) &&
-             ENGINE_IO(!platform_folder_is(to), to, error);
+        ok = ENGINE_CHECK(entry_stage_member(folder, side, member, to), side, error, ENGINE_ERROR_REQUEST);
+        if (ok && platform_folder_is(to))
+        {
+            entry_stage_said(to, ": a folder is at the place of a file, and so no file moves\n");
+            ok = ENGINE_IO(0, to, error);
+        }
     }
-    for (unsigned long long member = 0ULL; ok && (member < files); member += 1ULL)
+    *moved = 0ULL;
+    while (ok && (*moved < files))
     {
         unsigned int made = 0u;
-        ok = ENGINE_CHECK(entry_stage_member(stage->path, side, member, from) &&
-                              entry_stage_member(folder, side, member, to),
+        ok = ENGINE_CHECK(entry_stage_member(stage->files, side, *moved, from) &&
+                              entry_stage_member(folder, side, *moved, to),
                           side, error, ENGINE_ERROR_REQUEST) &&
              ENGINE_IO((entry_directories_make(to, 0, &made) != 0) &&
                            (platform_file_relocated(from, to) == PLATFORM_MOVE_DONE),
                        to, error);
+        *moved += ok ? 1ULL : 0ULL;
+    }
+    if (!ok && (*moved != 0ULL))
+    {
+        EngineNote engine_note;
+        engine_note_begun(&engine_note);
+        mmgr_line_put(&engine_note.line, "  ");
+        mmgr_line_put(&engine_note.line, to);
+        mmgr_line_put(&engine_note.line, ": the system did not take this file into its place. The files before it, ");
+        mmgr_line_decimal(&engine_note.line, *moved, 1u);
+        mmgr_line_put(&engine_note.line, " of ");
+        mmgr_line_decimal(&engine_note.line, files, 1u);
+        mmgr_line_put(&engine_note.line, ", are in their places. The others are whole in ");
+        mmgr_line_put(&engine_note.line, stage->files);
+        mmgr_line_put(&engine_note.line, ". A second -d writes each file again\n");
+        engine_note_written(&engine_note);
     }
     return ok;
 }
 
-// The stage taken away, with each file and folder of the members in it. Where `ok` is 0, the folders that the load made
-// above the stage go too, where they are empty
-static void entry_stage_ended(EntryStage *stage, const EngineSideBytes *side, unsigned long long files, int ok)
+// The stage ended. A load that ended well, or that moved no file, leaves nothing of it. A load that stopped after some
+// of its moves leaves the other files there, and gives the lock back. The next load that ends well then takes them away
+static void entry_stage_ended(EntryStage *stage, const char *folder, unsigned long long moved, int ok)
 {
-    const embed_word root =
-        EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = stage->path, .cap = PLATFORM_TEXT_TO_TERMINATOR);
-    char path[ENTRY_PATH_CAPACITY];
-    for (unsigned long long member = 0ULL; member < files; member += 1ULL)
+    if (!ok && (moved != 0ULL))
     {
-        if (!entry_stage_member(stage->path, side, member, path))
-        {
-            continue;
-        }
-        (void)platform_file_removed(path);
-        // the folders of the member from the lowest one up. A folder that still holds a file stays for its last member
-        int empty = 1;
-        for (embed_word at = EMBED_CALL(cellul.len, CatenaFinitaCfg, .src = path, .cap = PLATFORM_TEXT_TO_TERMINATOR);
-             empty && (at > root); at -= 1u)
-        {
-            if (engine_name_parts(path[at]))
-            {
-                path[at] = '\0';
-                empty = platform_folder_removed(path);
-            }
-        }
+        platform_file_unlocked(stage->lock);
+        return;
     }
-    entry_directories_remove(stage->path, 1, ok ? 1u : stage->made);
+    entry_stage_cleared(stage, ok ? ENTRY_STAGE_FOLDERS : stage->made);
+    if (ok)
+    {
+        entry_stages_swept(folder);
+    }
 }
 
 // The parent of `view` written under `folder`, a member at a time. 1, or 0 with the error set and no file of it left
@@ -613,9 +782,10 @@ int entry_parent_filed(const EngineView *view, const char *folder, const EntryFi
     {
         return 0;
     }
-    const int ok = entry_parent_put(view, stage.path, EMBED_NULL, 1, error) &&
-                   entry_stage_moved(&stage, folder, &view->side, view->side.leaves, error);
-    entry_stage_ended(&stage, &view->side, view->side.leaves, ok);
+    unsigned long long moved = 0ULL;
+    const int ok = entry_parent_put(view, stage.files, EMBED_NULL, 1, error) &&
+                   entry_stage_moved(&stage, folder, &view->side, view->side.leaves, &moved, error);
+    entry_stage_ended(&stage, folder, moved, ok);
     return ok;
 }
 
@@ -3152,21 +3322,18 @@ int entry_shard_filed(const char *shard, const char *folder, const EntryFileHear
     {
         return 0;
     }
-    int ok = entry_shard_put(shard, stage.path, EMBED_NULL, lanes_most, record, error);
+    int ok = entry_shard_put(shard, stage.files, EMBED_NULL, lanes_most, record, error);
     // The write gave its construction set back, and so the names come from the shard again. The budget thus holds one
-    // set at a time. Where the names do not read, the write made no file
+    // set at a time
     EntryParts parts;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &parts, .bytes = EMBED_SIZEOF(parts), .val = 0);
     EngineSideBytes side;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
-    EngineError unread;
-    EMBED_CALL(memor.set, MemoriaCfg, .dst = &unread, .bytes = EMBED_SIZEOF(unread), .val = 0);
-    EngineError *const heard_error = ok ? error : &unread;
-    const int named =
-        entry_parts_read(shard, &parts, heard_error) && entry_parts_side(shard, &parts, &side, heard_error);
-    const unsigned long long files = !named ? 0ULL : ((parts.parent == KREP_PARENT_ZARR) ? side.leaves : 1ULL);
-    ok = ok && named && entry_stage_moved(&stage, folder, &side, files, error);
-    entry_stage_ended(&stage, &side, files, ok);
+    ok = ok && entry_parts_read(shard, &parts, error) && entry_parts_side(shard, &parts, &side, error);
+    const unsigned long long files = (parts.parent == KREP_PARENT_ZARR) ? side.leaves : 1ULL;
+    unsigned long long moved = 0ULL;
+    ok = ok && entry_stage_moved(&stage, folder, &side, files, &moved, error);
+    entry_stage_ended(&stage, folder, moved, ok);
     entry_parts_given(&parts);
     krep_side_release(&side);
     return ok;
