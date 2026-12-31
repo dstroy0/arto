@@ -27,20 +27,23 @@ import zipfile
 
 CONTEXTS = 3
 SECONDS = 300
+# A case whose tiles must stay large ends in a second or two. With tiles of one lane it takes minutes, and so the time
+# of each of its runs is a part of its answer
+LIMITS = {"v3_slab_zstd": 60}
 
 arto, arto_fault, arto_batch, calls_check, cases_folder, out = [os.path.abspath(path) for path in sys.argv[1:7]]
 failures = []
 checks = 0
 
 
-def ran(program, words, cwd, **settings):
+def ran(program, words, cwd, seconds=SECONDS, **settings):
     environment = dict(os.environ)
     environment.update(settings)
     try:
-        done = subprocess.run([program] + words, cwd=cwd, env=environment, capture_output=True, timeout=SECONDS,
+        done = subprocess.run([program] + words, cwd=cwd, env=environment, capture_output=True, timeout=seconds,
                               check=False)
     except subprocess.TimeoutExpired:
-        return -1, "the run did not end in %d seconds" % SECONDS
+        return -1, "the run did not end in %d seconds" % seconds
     return done.returncode, done.stderr.decode("utf-8", "replace")
 
 
@@ -93,7 +96,8 @@ def case_run(row):
         results.append((code == 0, "-N ended with %d: %s" % (code, said[-300:])))
         results.append((not files_under(place), "-N wrote a file"))
         return name, results, None
-    code, said = ran(arto, ["-k"] + words + ["-o", "made.kcr", source], place)
+    limit = LIMITS.get(name, SECONDS)
+    code, said = ran(arto, ["-k"] + words + ["-o", "made.kcr", source], place, limit)
     results.append((code in (0, 1, 2), "-k ended with %d: %s" % (code, said[-300:])))
     if code != 0:
         results.append((answer in ("refused", "any"), "arto refused it: %s" % said[-300:]))
