@@ -46,7 +46,10 @@ if [ "${1:-}" = --one ]; then
         kept="$COVERAGE_OBJECTS/$(printf '%s\0' "$source" "${words[@]}" | sha256sum | cut -c1-32).o"
         if [ ! -f "$kept" ]; then
             "$REAL" "${words[@]}" -O0 -c -o "$kept.$$" "$source" || exit 255
-            mv "$kept.$$" "$kept"
+            # Two compiles can make one object at once. The first link gives it its name, and no later one replaces it. A
+            # replaced object can lose its last name while another compile links it, and that link then fails
+            ln "$kept.$$" "$kept" 2> /dev/null || [ -f "$kept" ] || exit 255
+            rm -f "$kept.$$"
         fi
         ln -f "$kept" "$object" || exit 255
         exit 0
