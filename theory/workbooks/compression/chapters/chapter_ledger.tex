@@ -8373,3 +8373,75 @@ The load of the machine ran from 17 to 57 in these runs, and so the times hold n
 One run of the whole lattice after the change of the coder gave 23,992,073 bytes. Its stream ended at 16:34, and the machine stopped at 17:58, and so the stop did not cause it. 23 runs since gave the reference. The whole lattice ran 5 times, 3 of them with 64 workers, and the window 4 times. The first 1,024 rows of B05 ran 14 times, with 1 to 64 processors.
 
 In the one stream, strip 0 of each of the three bands of floor 1 is the same, and each of the other 126 strips of floor 1 differs. Strip 0 reads the shared model, and so the shared model is the same. Each other strip takes the shared model and the model of the strip to its left at its first round. A count of the jobs that ended before each drain ended found no drain early in 8 runs. Status: measured, and the cause is open.
+
+\section{\texorpdfstring{The crystals of PowerPC equal those of x86-64 (R8)}{The crystals of PowerPC equal those of x86-64 (R8)}}
+
+A storage array can have a PowerPC processor, and such a processor runs in either byte order. A crystal must be one file on every host. Thus the arto of each byte order must write the bytes that the arto of x86-64 writes.
+
+Two steps repeat this entry. The first holds the library that moves and searches the bytes of each program. The second holds arto. Both run on Linux, on the versions that \texttt{deps/\allowbreak{}} names at the commit of this entry.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.1362\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4163\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4475\linewidth-2\tabcolsep\relax}}
+\toprule
+step & command & what it holds \\
+\midrule
+\endhead
+1 & \texttt{python test/\allowbreak{}harness.\allowbreak{}py verify -\allowbreak{}-\allowbreak{}no-\allowbreak{}ghidra}, in MMgr & each module, built by clang, by gcc and by the cross gcc of both byte orders: its behavior, its IR and its disassembly \\
+2 & \texttt{utils/\allowbreak{}test/\allowbreak{}powerpc\_\allowbreak{}check.\allowbreak{}sh <python>}, in arto & arto, built by clang for both byte orders: its checks of files, and each crystal against the one of the host \\
+\bottomrule
+\end{longtable}
+}
+
+The verify step comes first, since step 2 cannot tell a fault of the library from a fault of arto. Verify gives each module the same drawn inputs under every compiler, and the module's oracle judges each build. Its table \texttt{functions.\allowbreak{}tsv} holds the instructions of each function under each compiler.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.5903\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4097\linewidth-2\tabcolsep\relax}}
+\toprule
+tool & version \\
+\midrule
+\endhead
+clang, lld & 18.1 \\
+gcc, and the cross gcc of ppc64le and ppc64 & 13.3 \\
+QEMU, user mode & 8.2.2 \\
+tifffile, zarr-python & 2026.12.12, 2.18.7 \\
+\bottomrule
+\end{longtable}
+}
+
+Verify, 2,000 inputs from seed 1:
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.3504\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3075\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3421\linewidth-2\tabcolsep\relax}}
+\toprule
+toolchain & modules that pass & functions in the disassembly \\
+\midrule
+\endhead
+gcc of x86-64 & 20 of 20 & 300 \\
+gcc of ppc64le & 20 of 20 & 300 \\
+gcc of ppc64 & 20 of 20 & 300 \\
+\bottomrule
+\end{longtable}
+}
+
+The checks of arto:
+
+{\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.1797\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2021\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2052\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.1974\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2156\linewidth-2\tabcolsep\relax}}
+\toprule
+arto & TIFF & splice & zarr & files that equal those of x86-64 \\
+\midrule
+\endhead
+x86-64 & 624, 0 failed & 112, 0 failed & 90, 0 failed &  \\
+ppc64le & 624, 0 failed & 112, 0 failed & 90, 0 failed & 383 of 383 \\
+ppc64 & 624, 0 failed & 112, 0 failed & 90, 0 failed & 383 of 383 \\
+\bottomrule
+\end{longtable}
+}
+
+The 383 files are the crystals, the construction sets and the shards of these checks. Both PowerPC programs are static and have no LTO.
+
+The emulator has the memory order of x86-64, and so these runs prove nothing of threads on a real PowerPC. No run used the hardware, or a page of 64 KB. Status: measured.

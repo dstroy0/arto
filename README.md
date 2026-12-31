@@ -78,6 +78,13 @@ The workflow [binaries](https://github.com/dstroy0/arto/actions/workflows/binari
 | macOS | ARM64 |
 | Windows | x86-64 |
 
+The host program also passes its checks of files on these processors under the emulator QEMU, and not on the hardware. Its crystals there equal those of x86-64 byte for byte. [`utils/test/powerpc_check.sh`](utils/test/powerpc_check.sh) builds it and runs the checks.
+
+| system | processor |
+| --- | --- |
+| Linux | PowerPC of 64 bits, little-endian (ppc64le) |
+| Linux | PowerPC of 64 bits, big-endian (ppc64, ELFv2) |
+
 ## In this repository
 
 - **The program** ([`ui/arto/`](ui/arto)). It holds the command line and the sieve of the noise catalog.

@@ -6207,3 +6207,49 @@ In the one stream, strip 0 of each of the three bands of floor 1 is the same, an
 other 126 strips of floor 1 differs. Strip 0 reads the shared model, and so the shared model is the same. Each other
 strip takes the shared model and the model of the strip to its left at its first round. A count of the jobs that ended
 before each drain ended found no drain early in 8 runs. Status: measured, and the cause is open.
+
+## The crystals of PowerPC equal those of x86-64 (R8)
+
+A storage array can have a PowerPC processor, and such a processor runs in either byte order. A crystal must be one file
+on every host. Thus the arto of each byte order must write the bytes that the arto of x86-64 writes.
+
+Two steps repeat this entry. The first holds the library that moves and searches the bytes of each program. The second
+holds arto. Both run on Linux, on the versions that `deps/` names at the commit of this entry.
+
+| step | command | what it holds |
+|---|---|---|
+| 1 | `python test/harness.py verify --no-ghidra`, in MMgr | each module, built by clang, by gcc and by the cross gcc of both byte orders: its behavior, its IR and its disassembly |
+| 2 | `utils/test/powerpc_check.sh <python>`, in arto | arto, built by clang for both byte orders: its checks of files, and each crystal against the one of the host |
+
+The verify step comes first, since step 2 cannot tell a fault of the library from a fault of arto. Verify gives each module the
+same drawn inputs under every compiler, and the module's oracle judges each build. Its table `functions.tsv` holds the
+instructions of each function under each compiler.
+
+| tool | version |
+|---|---|
+| clang, lld | 18.1 |
+| gcc, and the cross gcc of ppc64le and ppc64 | 13.3 |
+| QEMU, user mode | 8.2.2 |
+| tifffile, zarr-python | 2026.12.12, 2.18.7 |
+
+Verify, 2,000 inputs from seed 1:
+
+| toolchain | modules that pass | functions in the disassembly |
+|---|---|---|
+| gcc of x86-64 | 20 of 20 | 300 |
+| gcc of ppc64le | 20 of 20 | 300 |
+| gcc of ppc64 | 20 of 20 | 300 |
+
+The checks of arto:
+
+| arto | TIFF | splice | zarr | files that equal those of x86-64 |
+|---|---|---|---|---|
+| x86-64 | 624, 0 failed | 112, 0 failed | 90, 0 failed | |
+| ppc64le | 624, 0 failed | 112, 0 failed | 90, 0 failed | 383 of 383 |
+| ppc64 | 624, 0 failed | 112, 0 failed | 90, 0 failed | 383 of 383 |
+
+The 383 files are the crystals, the construction sets and the shards of these checks. Both PowerPC programs are static
+and have no LTO.
+
+The emulator has the memory order of x86-64, and so these runs prove nothing of threads on a real PowerPC. No run used
+the hardware, or a page of 64 KB. Status: measured.

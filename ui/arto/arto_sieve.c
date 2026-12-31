@@ -186,14 +186,16 @@ static int arto_sieve_priced(const unsigned short *lanes, const unsigned long lo
     int ok = entry_iapx_encode(lanes, extent, planes, EMBED_NULL, &stream, &floors, error);
     // The flat form is one job of the coder, on one core. The workers of the byte form thus code beside it
     const unsigned long long raw = 2ULL * extent[0] * extent[1] * extent[2] * extent[3];
-    // Explicit cast reads the lanes as their bytes, low byte first, as this host orders them
-    CompressionBytesInput input = {(const unsigned char *)lanes, raw, EMBED_NULL, ~0ULL};
+    unsigned char *laid_cell = EMBED_NULL;
+    const unsigned char *const laid = ok ? entry_lanes_laid(lanes, raw / 2ULL, &laid_cell, error) : EMBED_NULL;
+    CompressionBytesInput input = {laid, raw, EMBED_NULL, ~0ULL};
     CompressionBytesPending pending = {EMBED_NULL};
-    ok = ok && compression_bytes_begun(&input, 1u, &pending, error);
+    ok = ok && (laid != EMBED_NULL) && compression_bytes_begun(&input, 1u, &pending, error);
     ok = ok && entry_iapx_formed(lanes, planes, ENTRY_FORM_WORDS | ENTRY_FORM_FLAT, EMBED_NULL, EMBED_NULL, &stream,
                                  &kept, error);
     // the end runs after a failure too, as its workers read the lanes
     ok = compression_bytes_ended(&pending, error) && ok;
+    platform_cell_released(laid_cell, platform_place_g_program_owner);
     const EntryBytesAhead ahead = {EMBED_NULL, input.length};
     ok = ok && entry_iapx_formed(lanes, planes, ENTRY_FORM_WORDS | ENTRY_FORM_BYTES | ENTRY_FORM_RAW, &ahead,
                                  EMBED_NULL, &stream, &kept, error);

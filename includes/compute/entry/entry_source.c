@@ -1,13 +1,14 @@
 // arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry_source.c: zip names, the source's type, its description and its bytes
-#include "base/error_frame/error_note.h"
-#include "platform/platform.h"
 #include "ascii_persona_bitorum/ascii_persona_bitorum.h"
+#include "base/error_frame/error_note.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "embed_types.h"
+#include "endian/endian.h"
 #include "entry_crystal.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/platform.h"
 
 int entry_ends(const char *path, const char *suffix)
 {
@@ -504,10 +505,15 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
     if (ordered && one_channel && (array_extent->element_bytes == 2u))
     {
         unsigned short *const words = (unsigned short *)raw;
-        for (unsigned long long word = 0ULL; signed_lanes && (word < elements); word += 1ULL)
+        // the source gave each word with its low byte first, and a host with the high byte first turns them all
+        const int turned = EMBED_BIG_ENDIAN != 0;
+        for (unsigned long long word = 0ULL; (signed_lanes || turned) && (word < elements); word += 1ULL)
         {
+            // Explicit cast holds a read of 2 bytes, which fits an unsigned short
+            const unsigned short value = (unsigned short)EMBED_CALL(parva_extremitas.rd, EndianCfg,
+                                                                    .src = &raw[2ULL * word], .width = MMGR_ENDIAN_16);
             // a two's complement word plus 2^15 is the word with its top bit flipped, exactly, and stays 16 bits
-            words[word] = (unsigned short)(words[word] ^ 0x8000u);
+            words[word] = (unsigned short)(value ^ lane_offset);
         }
         *volume = words;
         platform_cell_released(source, platform_place_g_program_owner);

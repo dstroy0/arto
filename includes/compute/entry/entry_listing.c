@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry_listing.c: the listing, geff arrays, lanes and the iapx codec
 #include "base/error_frame/error_note.h"
+#include "cellularum_laboro/cellularum_laboro.h"
 #include "codecs/kcr/compression.h"
 #include "codecs/tower/tower_device.h"
+#include "endian/endian.h"
+#include "entry_crystal.h"
 #include "file_defs/kcr/kcr.h"
 #include "file_defs/kcr/tower_level.h"
-#include "platform/platform.h"
-#include "cellularum_laboro/cellularum_laboro.h"
-#include "entry_crystal.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/platform.h"
 
 // the order of the texts `left` and `right`, each read to its terminator or to `cap`: below 0 where `left`
 // comes first, 0 where they are the same, above 0 where `right` does
@@ -423,6 +424,27 @@ static void entry_lanes_unlaid(const unsigned char *bytes, unsigned long long co
     {
         lanes[at] = (unsigned short)((unsigned int)bytes[2ULL * at] | ((unsigned int)bytes[(2ULL * at) + 1ULL] << 8u));
     }
+}
+
+const unsigned char *entry_lanes_laid(const unsigned short *lanes, unsigned long long count, unsigned char **cell,
+                                      EngineError *error)
+{
+    *cell = EMBED_NULL;
+    if (EMBED_BIG_ENDIAN == 0)
+    {
+        // Explicit cast reads the lanes as their bytes, low byte first, as this host orders them
+        return (const unsigned char *)lanes;
+    }
+    // the count of lanes in memory is what an embed_word counts
+    *cell = (unsigned char *)platform_cell_taken((embed_word)(2ULL * count) + 1u, platform_place_g_program_owner,
+                                                 PLATFORM_TIER_TEMPORARY);
+    const int ok = ENGINE_CHECK(*cell != EMBED_NULL, cell, error, ENGINE_ERROR_RESOURCE);
+    for (unsigned long long at = 0ULL; (ok != 0) && (at < count); at += 1ULL)
+    {
+        (void)EMBED_CALL(parva_extremitas.wr, EndianCfg, .dst = *cell + (2ULL * at), .val = lanes[at],
+                         .width = MMGR_ENDIAN_16);
+    }
+    return *cell;
 }
 
 // The bytes of a stream of the byte form or the raw form, back to the lanes in `rebuilt`. A raw stream holds the bytes
@@ -883,8 +905,6 @@ int entry_iapx_code_ended(const unsigned long long extent[4], unsigned int plane
 // The bytes that the basis word adds to the head where it names a form: two bytes of 7 bits
 #define ENTRY_FORM_HEAD_BYTES 2ULL
 
-EMBED_STATIC_ASSERT(EMBED_BIG_ENDIAN == 0, "the byte form and the raw form read the lanes low byte first");
-
 // The stream of `bytes` in place of the stream in `stream` and `cells`, and the form named in the basis word. With
 // EMBED_NULL `cells` the stream takes the bits of the `length` bytes alone. 1, or 0 with the error set
 static int entry_form_put(const unsigned char *bytes, unsigned long long length, unsigned int form,
@@ -982,12 +1002,16 @@ int entry_iapx_formed(const unsigned short *lanes, unsigned int planes, unsigned
                                                              PLATFORM_TIER_TEMPORARY)
                       : EMBED_NULL;
     ok = ok && (!bytes_written || ENGINE_CHECK(code != EMBED_NULL, &code, error, ENGINE_ERROR_RESOURCE));
-    // Explicit cast reads the lanes as their bytes, low byte first, as this host orders them
-    const unsigned long long matched = (!bytes_coded || (ok == 0)) ? ~0ULL
-                                       : (ahead != EMBED_NULL)
-                                           ? ahead->length
-                                           : compression_bytes_encode((const unsigned char *)lanes, raw, code,
-                                                                      (code != EMBED_NULL) ? bound : 0ULL, error);
+    // the byte form reads the bytes of the lanes where no caller coded them ahead, and the raw form keeps them
+    unsigned char *laid_cell = EMBED_NULL;
+    const int raw_coded = (forms & ENTRY_FORM_RAW) != 0u;
+    const int laid_read = (ok != 0) && ((bytes_coded && (ahead == EMBED_NULL)) || raw_coded);
+    const unsigned char *const laid = laid_read ? entry_lanes_laid(lanes, raw / 2ULL, &laid_cell, error) : EMBED_NULL;
+    ok = ok && (!laid_read || (laid != EMBED_NULL));
+    const unsigned long long matched =
+        (!bytes_coded || (ok == 0)) ? ~0ULL
+        : (ahead != EMBED_NULL)     ? ahead->length
+                                : compression_bytes_encode(laid, raw, code, (code != EMBED_NULL) ? bound : 0ULL, error);
     ok = ok && (!bytes_coded || (matched != ~0ULL));
     if ((ok != 0) && bytes_coded && ((matched + ENTRY_FORM_HEAD_BYTES) < least))
     {
@@ -996,11 +1020,11 @@ int entry_iapx_formed(const unsigned short *lanes, unsigned int planes, unsigned
     }
     platform_cell_released(code, platform_place_g_program_owner);
     // the raw form last: the lanes' bytes as they lie
-    if ((ok != 0) && ((forms & ENTRY_FORM_RAW) != 0u) && ((raw + ENTRY_FORM_HEAD_BYTES) < least))
+    if ((ok != 0) && raw_coded && ((raw + ENTRY_FORM_HEAD_BYTES) < least))
     {
-        // Explicit cast reads the lanes as their bytes, low byte first, as this host orders them
-        ok = entry_form_put((const unsigned char *)lanes, raw, KREP_FORM_RAW, cells, stream, error);
+        ok = entry_form_put(laid, raw, KREP_FORM_RAW, cells, stream, error);
     }
+    platform_cell_released(laid_cell, platform_place_g_program_owner);
     entry_phase_timed(ENTRY_PHASE_BYTES, bytes_begun);
     *kept = entry_form_named(stream->basis);
     return ok;

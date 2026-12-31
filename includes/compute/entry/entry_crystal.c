@@ -1560,17 +1560,20 @@ static int entry_batch_formed(const EntryCrystalIngest *ingest, EntryBatchTile *
         return 1;
     }
     CompressionBytesInput inputs[ENTRY_BATCH_TILES];
+    unsigned char *laid_cells[ENTRY_BATCH_TILES];
     unsigned int inputs_count = 0u;
     unsigned long long room = 0ULL;
+    int ok = 1;
     for (unsigned int at = 0u; at < count; at += 1u)
     {
         ahead[at].code = EMBED_NULL;
         ahead[at].length = ~0ULL;
-        if (bytes && entry_batch_formable(&batch[at]))
+        if (ok && bytes && entry_batch_formable(&batch[at]))
         {
             const unsigned long long raw = 2ULL * entry_lanes(batch[at].written.extent);
-            // Explicit cast reads the lanes as their bytes, low byte first, as this host orders them
-            inputs[inputs_count].in = (const unsigned char *)batch[at].host_lanes;
+            inputs[inputs_count].in =
+                entry_lanes_laid(batch[at].host_lanes, raw / 2ULL, &laid_cells[inputs_count], error);
+            ok = inputs[inputs_count].in != EMBED_NULL;
             inputs[inputs_count].count = raw;
             inputs[inputs_count].out = EMBED_NULL;
             inputs[inputs_count].length = room;
@@ -1579,10 +1582,10 @@ static int entry_batch_formed(const EntryCrystalIngest *ingest, EntryBatchTile *
         }
     }
     // the byte forms of the batch end after the seals, inside the ingest's call: a cell of the temporary tier
-    *codes = (room != 0ULL) ? (unsigned char *)platform_cell_taken((embed_word)room, platform_place_g_program_owner,
-                                                                   PLATFORM_TIER_TEMPORARY)
-                            : EMBED_NULL;
-    int ok = (room == 0ULL) || ENGINE_CHECK(*codes != EMBED_NULL, codes, error, ENGINE_ERROR_RESOURCE);
+    *codes = (ok && (room != 0ULL)) ? (unsigned char *)platform_cell_taken(
+                                          (embed_word)room, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
+                                    : EMBED_NULL;
+    ok = ok && ((room == 0ULL) || ENGINE_CHECK(*codes != EMBED_NULL, codes, error, ENGINE_ERROR_RESOURCE));
     // each input's room starts at the place in its length
     for (unsigned int input = 0u; ok && (input < inputs_count); input += 1u)
     {
@@ -1602,6 +1605,10 @@ static int entry_batch_formed(const EntryCrystalIngest *ingest, EntryBatchTile *
     // the end runs after a failure too, as its workers read the lanes and write the cell of the codes
     const unsigned long long bytes_begun = platform_clock_ns();
     ok = compression_bytes_ended(&pending, error) && ok;
+    for (unsigned int laid = inputs_count; laid > 0u; laid -= 1u)
+    {
+        platform_cell_released(laid_cells[laid - 1u], platform_place_g_program_owner);
+    }
     entry_phase_timed(ENTRY_PHASE_BYTES, bytes_begun);
     unsigned int input = 0u;
     for (unsigned int at = 0u; ok && bytes && (at < count); at += 1u)

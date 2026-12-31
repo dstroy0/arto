@@ -368,6 +368,13 @@ extern "C"
         unsigned long long length;
     } EntryBytesAhead;
 
+    // The bytes of the `count` lanes at `lanes`, two a lane, the low byte first, as the byte form and the raw form hold
+    // them (kcr.h). A host with the low byte first gives the lanes where they lie, and `*cell` is then EMBED_NULL. Any
+    // other host puts the bytes in a temporary cell, which `*cell` takes and the caller gives back. EMBED_NULL with the
+    // error set where the pool cannot meet the cell
+    const unsigned char *entry_lanes_laid(const unsigned short *lanes, unsigned long long count, unsigned char **cell,
+                                          EngineError *error);
+
     // The least form of the words of `lanes` among `forms` (EntryForm). The tower's encode already put them in `stream`
     // and `cells`. The flat form codes the lanes in kcr, the byte form codes their bytes, and the raw form holds them.
     // A form with fewer bytes than the stream and the head's basis word puts its stream in `cells`. It names itself in
