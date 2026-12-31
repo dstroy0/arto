@@ -147,6 +147,7 @@ static int check_file_close(PlatformFile *file)
 #define platform_file_placed check_file_placed
 #define platform_file_removed check_file_removed
 #define platform_folder_synced check_folder_synced
+#include "base/whole_file/whole_file.c"
 #include "file_defs/krep/krep_io.c"
 #include "file_defs/krep/krep_sections.c"
 #include "file_defs/ksh/ksh.h"
@@ -197,27 +198,6 @@ int krep_store_taken(const char *path, const unsigned char **bytes, unsigned lon
     *bytes = EMBED_NULL;
     *size = 0ULL;
     *mapped = 0;
-    return 0;
-}
-
-int whole_file_put(void *context, const char *bytes, unsigned long long size)
-{
-    (void)context;
-    (void)bytes;
-    (void)size;
-    return 0;
-}
-
-WholeFile *whole_file_opened(const char *path)
-{
-    (void)path;
-    return EMBED_NULL;
-}
-
-int whole_file_closed(WholeFile *writing, int whole)
-{
-    (void)writing;
-    (void)whole;
     return 0;
 }
 

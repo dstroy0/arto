@@ -19,6 +19,7 @@ source "$TOP/utils/test/check_program.sh"
 # calls
 KCR="$TOP/deps/base/includes/codecs/kcr"
 check_program_built "$OUT/krep_shard_check" -I "$TOP/deps/embedded_types/include" "$HERE/krep_shard_check.c" \
+    "$FILE_DEFS_SOURCE/ksg/ksg_seal.c" \
     "$TOP/includes/compute/entry/entry_error.c" "$KCR"/kcr_{bytes,range,context,strip,plane}.c \
     "$KCR/compression_context.c" "$TOP/deps/base/includes/codecs/tower/tower_host.c" ||
     { echo "  build failed: krep_shard_check did not compile"; exit 2; }

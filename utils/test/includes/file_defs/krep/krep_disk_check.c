@@ -7,7 +7,8 @@
 // A read of a crystal or of a part of a shard goes past the cache of the system. The walk of a shard's tags reads
 // through the cache, after the shard went to the device. A stop of the process after any step of a write leaves one of
 // three states at the place. These are no file, the file that was there, or the whole new file. The check takes
-// krep_io.c, krep_sections.c and krep_disk.c whole, with the calls of the disk through this file.
+// krep_io.c, krep_sections.c, krep_disk.c and the writer of whole_file.c whole, with the calls of the disk through this
+// file.
 //
 // The disk of the check stops where the process stops, and so the check models a stop of the process alone. A loss of
 // power can lose what the device holds in its own cache. No check here models that.
@@ -336,6 +337,7 @@ static int check_file_close(PlatformFile *file)
 #define platform_file_seek check_file_seek
 #define platform_file_read_items check_file_read_items
 #define platform_file_close check_file_close
+#include "base/whole_file/whole_file.c"
 #include "file_defs/krep/krep_io.c"
 #include "file_defs/krep/krep_sections.c"
 #include "file_defs/krep/disk/krep_disk.c"
@@ -356,42 +358,6 @@ static int check_file_close(PlatformFile *file)
 #undef platform_file_seek
 #undef platform_file_read_items
 #undef platform_file_close
-
-// the check writes no seal, and so no call of these runs
-int ksg_type_sealed(const char *path)
-{
-    (void)path;
-    return 0;
-}
-
-int whole_file_written(const char *path, const void *bytes, unsigned long long size)
-{
-    (void)path;
-    (void)bytes;
-    (void)size;
-    return 0;
-}
-
-int whole_file_put(void *context, const char *bytes, unsigned long long size)
-{
-    (void)context;
-    (void)bytes;
-    (void)size;
-    return 0;
-}
-
-WholeFile *whole_file_opened(const char *path)
-{
-    (void)path;
-    return EMBED_NULL;
-}
-
-int whole_file_closed(WholeFile *writing, int whole)
-{
-    (void)writing;
-    (void)whole;
-    return 0;
-}
 
 static void check_line(const char *name, const char *what, int passed)
 {
