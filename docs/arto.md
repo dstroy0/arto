@@ -25,6 +25,10 @@ The flag `-p` with any call gives the time of each phase after the run. The flag
 
 The crystal of a source takes its modify time and its mode, and `-d` gives them to each file it writes. A source goes once its crystal checks and the bridge writes it again byte for byte. A format with no bridge keeps its source. The flag `-k` keeps each source, and `-m` and `-n` keep it too.
 
+A `-d` writes its files into a new folder, `.<process>.writing`, inside the folder that takes them. They move to their places when each of them is whole, over any file of the same name. A `-d` that fails before the moves leaves the folder as it was.
+
+Two names can be one file on a system. Windows and macOS take `Scan` and `scan` as one. arto then ends with 1, names the second file and writes none. The crystal stays whole, and `-d` on Linux gives both files back.
+
 The flag `-r` walks each folder that is no store for the sources that arto reads. Under `-d`, `-t` and `-l` it walks for the crystals and the shards. The flag `-o` takes one path and no `-r`.
 
 The flag `-q` writes no line of a path that passes, and `-v` adds the time of each path. A run of many paths ends with a line of its counts on the error stream. The flag `--tsv` writes `-t` and `-l` as a table: a line of names, then a line of fields for each path. The flag `-T <threads>` runs the work on that many threads at most. A run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.

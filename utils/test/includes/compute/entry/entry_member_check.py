@@ -7,6 +7,9 @@
 # member and leave no file. A source with a member that cannot come back must stay. A second -d into the same folder
 # must write over the files of the first.
 #
+# A -d that fails must leave each file that was there before it as it was. The check puts files of its own at the paths
+# of two members. Then two names meet, or a folder is at the path of the third member.
+#
 #     python3 -I entry_member_check.py <arto>
 import os
 import shutil
@@ -56,6 +59,35 @@ def contents(folder):
     return sorted(open(os.path.join(top, name), "rb").read() for top, _, names in os.walk(folder) for name in names)
 
 
+def tree(folder):
+    """Each file under `folder` with its bytes, and each folder."""
+    found = {}
+    for top, folders, names in os.walk(folder):
+        found.update({os.path.relpath(os.path.join(top, name), folder): None for name in folders})
+        found.update({os.path.relpath(os.path.join(top, name), folder): open(os.path.join(top, name), "rb").read()
+                      for name in names})
+    return found
+
+
+def kept(arto, crystal, back, names, blocked):
+    """What a -d that must fail does to files that are there, as a list of results."""
+    shutil.rmtree(back, ignore_errors=True)
+    os.makedirs(os.path.join(back, "s"))
+    for name in names[:1] + names[2:]:
+        if name != blocked:
+            with open(os.path.join(back, "s", name), "wb") as own:
+                own.write(b"a file of the user at " + name.encode("utf-8"))
+    if blocked is not None:
+        os.makedirs(os.path.join(back, "s", blocked))
+    before = tree(back)
+    done = subprocess.run([arto, "-d", "-o", back, crystal], capture_output=True, check=False)
+    after = tree(back)
+    lost = sorted(name for name in before if after.get(name, b"") != before[name])
+    return [(done.returncode == 1, "-d over a user's files ended with %d" % done.returncode),
+            (not lost, "a -d that failed changed the user's files %s" % lost),
+            (sorted(after) == sorted(before), "a -d that failed left %s" % sorted(set(after) - set(before)))]
+
+
 def main():
     arto = os.path.abspath(sys.argv[1])
     room = os.path.abspath(os.path.join("build", "entry_member_check"))
@@ -84,6 +116,7 @@ def main():
                 else:
                     results.append((done.returncode == 0 and files == sorted(map(dicom, range(3))),
                                     "-d ended with %d and %d files in turn %d" % (done.returncode, len(files), turn)))
+            results += kept(arto, crystal, back, names, None if meets else names[2])
         else:
             results.append((meets, "the pack refused a source that can come back"))
         for passed, what in results:

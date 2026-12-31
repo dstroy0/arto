@@ -693,12 +693,39 @@ static int arto_names_ordered(const char *left, unsigned long long left_length, 
     return (left_length < right_length) ? -1 : ((left_length > right_length) ? 1 : 0);
 }
 
+// Two names in the order of their bytes, with each capital letter of ASCII as its small one
+static int arto_names_folded(const char *left, unsigned long long left_length, const char *right,
+                             unsigned long long right_length)
+{
+    const embed_word shorter = (embed_word)((left_length < right_length) ? left_length : right_length);
+    const embed_word at =
+        EMBED_CALL(cellul.diff, CatenaFinitaCfg, .src = left, .other = right, .cap = shorter, .ci = EMBED_TRUE);
+    if (at < shorter)
+    {
+        // Explicit casts read each byte as a number from 0 to 255
+        const unsigned int one = (unsigned char)left[at];
+        const unsigned int other = (unsigned char)right[at];
+        const unsigned int one_small = ((one >= 'A') && (one <= 'Z')) ? (one + 32u) : one;
+        const unsigned int other_small = ((other >= 'A') && (other <= 'Z')) ? (other + 32u) : other;
+        return (one_small < other_small) ? -1 : 1;
+    }
+    return (left_length < right_length) ? -1 : ((left_length > right_length) ? 1 : 0);
+}
+
 static int arto_files_ordered(const void *left, const void *right)
 {
     const ArtoParentFile *const one = (const ArtoParentFile *)left;
     const ArtoParentFile *const other = (const ArtoParentFile *)right;
     return arto_names_ordered(&s_arto_sorting[one->name_at], one->name_length, &s_arto_sorting[other->name_at],
                               other->name_length);
+}
+
+static int arto_files_folded(const void *left, const void *right)
+{
+    const ArtoParentFile *const one = (const ArtoParentFile *)left;
+    const ArtoParentFile *const other = (const ArtoParentFile *)right;
+    return arto_names_folded(&s_arto_sorting[one->name_at], one->name_length, &s_arto_sorting[other->name_at],
+                             other->name_length);
 }
 
 // the key of a search of the files: a name and its length
@@ -832,6 +859,41 @@ static int arto_source_heard(ArtoWalk *walk, unsigned int event)
     return 1;
 }
 
+// A note where two files of the source at `source` have names that differ in case alone. The call puts the files of
+// `list` in another order, and so it comes after each search of them
+static void arto_case_said(const char *source, ArtoParentList *list)
+{
+    // the room of the sort goes back as the sort ends: a cell of the temporary tier
+    void *const room = platform_cell_taken((embed_word)(list->count + 1ULL) * EMBED_SIZEOF(ArtoParentFile),
+                                           platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+    s_arto_sorting = list->names;
+    const int sorted = (room != EMBED_NULL) && (list->count > 1ULL) &&
+                       (EMBED_CALL(memor.sort, MemoriaCfg, .dst = list->files, .bytes = EMBED_SIZEOF(ArtoParentFile),
+                                   .scratch = room, .count = (embed_word)list->count, .order = arto_files_folded) != 0);
+    platform_cell_released(room, platform_place_g_program_owner);
+    int met = 0;
+    for (unsigned long long file = 1ULL; sorted && !met && (file < list->count); file += 1ULL)
+    {
+        const ArtoParentFile *const one = &list->files[file - 1ULL];
+        const ArtoParentFile *const other = &list->files[file];
+        met = arto_files_folded(one, other) == 0;
+        if (met)
+        {
+            char said[ARTO_LINE_BYTES];
+            VerbaLinea told = mmgr_line_over(said, EMBED_SIZEOF(said));
+            mmgr_line_put(&told, "arto: ");
+            mmgr_line_put(&told, source);
+            mmgr_line_put(&told, ": ");
+            (void)mmgr_line_put_n(&told, &list->names[one->name_at], (embed_word)one->name_length);
+            mmgr_line_put(&told, " and ");
+            (void)mmgr_line_put_n(&told, &list->names[other->name_at], (embed_word)other->name_length);
+            mmgr_line_put(&told, " differ in case alone. Windows and macOS take them as one file, and -d there gives "
+                                 "no file back. Use -d on Linux\n");
+            arto_say(1, &told);
+        }
+    }
+}
+
 // The source at `source` removed, where the parent of the crystal at `crystal` is all of the source. The bridge wrote
 // that parent again byte for byte before this call. A file goes where the parent is that one file, of its name and its
 // bytes. A folder goes where its files and the parent's files are the same, of the same bytes. A source with a link in
@@ -874,6 +936,10 @@ static const char *arto_source_removed(const char *source, const char *crystal)
               : (gone == 0) ? "the system did not remove each of its files"
                             : EMBED_NULL;
         platform_cell_released(walk, platform_place_g_program_owner);
+        if (why == EMBED_NULL)
+        {
+            arto_case_said(source, &list);
+        }
     }
     arto_parent_released(&list);
     return why;

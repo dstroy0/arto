@@ -526,7 +526,11 @@ extern "C"
                           embed_word capacity, EngineError *error);
 
     // The parent's members of an open view written under `folder`, each name kept inside it. `heard`, where not
-    // EMBED_NULL, takes the word of each member once its file is whole
+    // EMBED_NULL, takes the word of each member once its file is whole.
+    //
+    // With no `heard`, the files go into a new folder in `folder` first, `.<process>.writing`. They move to their
+    // places when each of them is whole. A call that fails before the moves thus leaves each file under `folder` as it
+    // was. Two members that are one file on the system make the call fail, and a note names the second
     int entry_parent_filed(const EngineView *view, const char *folder, const EntryFileHeard *heard, EngineError *error);
 
 #define ENTRY_SHARD_SUFFIX ".ksh"
@@ -564,7 +568,7 @@ extern "C"
 
     // The shard at `shard` read, each crystal checked against its seal and rebuilt, and the parent written again and
     // checked against its CRC-32 and bytes. Then each change on top of the shard goes into it (entry_change.h). Where
-    // `folder` is not EMBED_NULL the parent goes there by its name.
+    // `folder` is not EMBED_NULL the parent goes there by its name, as entry_parent_filed writes it.
     //
     // `heard`, where not EMBED_NULL, takes the word of each piece as it reaches the file. On a device, the tiles of a
     // grid load in batches under `lanes_most`, the budget in lanes at ENTRY_TILE_LANE_BYTES each. The record's root is
