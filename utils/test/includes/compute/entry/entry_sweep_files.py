@@ -487,6 +487,22 @@ for name, shape, chunks, answer in (("wrapped", (1, 2 ** 32, 2 ** 32), (1, 2 ** 
     case("size_" + name, "size_%s.zarr" % name, "-", answer)
     case("size_%s_tiled" % name, "size_%s.zarr" % name, "-M 3000000", answer)
 
+# Sizes whose bytes pass a signed word, read as one array. arto refuses each
+for name, shape, kind in (("most", (1, 3, (2 ** 64 - 1) // 3), "uint8"), ("signed", (1, 2, 2 ** 62), "uint8"),
+                          ("words", (1, 1, 2 ** 63 - 1), "uint16")):
+    written("read_%s.zarr/zarr.json" % name, json.dumps({"zarr_format": 3, "node_type": "group"}).encode())
+    written("read_%s.zarr/0/zarr.json" % name, json.dumps(v3_meta(shape, (1, 1, 64), [BYTES], kind)).encode())
+    case("read_" + name, "read_%s.zarr" % name, "-m 0 -a zyx", "refused")
+for name, shape in (("most", (1, 3, (2 ** 64 - 1) // 3)), ("wrapped", (2 ** 32, 2 ** 32, 4)), ("few", (1, 2 ** 40, 2 ** 24))):
+    head = ("{'descr': '|u1', 'fortran_order': False, 'shape': %s, }" % (shape,)).encode()
+    head += b" " * (63 - (len(head) + 10) % 64) + b"\n"
+    written("read_%s.npy" % name, b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head + bytes(64))
+    case("read_npy_" + name, "read_%s.npy" % name, "-a zyx", "refused")
+    sizes = " ".join(str(size) for size in shape[::-1])
+    written("read_%s.nrrd" % name, ("NRRD0004\ntype: uint8\ndimension: 3\nsizes: %s\nencoding: raw\n\n" % sizes).encode()
+            + bytes(64))
+    case("read_nrrd_" + name, "read_%s.nrrd" % name, "-a zyx", "refused")
+
 # ---- zarr v2 and N5, by their metadata ----
 def v2_store(name, answer="any", chunks_written=True, **more):
     meta = {"zarr_format": 2, "shape": [3, 12, 14], "chunks": [1, 12, 14], "dtype": "<u2", "compressor": None,

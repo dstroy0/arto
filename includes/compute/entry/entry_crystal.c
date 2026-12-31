@@ -1026,6 +1026,12 @@ static int entry_writer_tile_read(const EntryShardWriter *writer, unsigned long 
 static int entry_tiff_plane_put(EntryShardWriter *writer, const unsigned char *elements, unsigned long long count,
                                 EngineError *error)
 {
+    // a head can name any count of channels, and the bytes of the planes must count in a signed word
+    if ((count != 0ULL) && !ENGINE_CHECK(writer->tiff_channels <= ((~0ULL >> 1u) / count), &writer->tiff_channels,
+                                         error, ENGINE_ERROR_REQUEST))
+    {
+        return 0;
+    }
     if ((writer->tiff_planes == EMBED_NULL) && (count != 0ULL) && (writer->tiff_channels != 0ULL))
     {
         writer->tiff_plane_bytes = count;

@@ -462,10 +462,15 @@ long engine_source_read(const EngineSourceRequest *request, unsigned long long e
     int placed[4] = {-1, -1, -1, -1};
     unsigned long long stride[ENGINE_ARRAY_RANK];
     unsigned long long elements = 1ULL;
+    // A header can name any sizes. The bytes of the read must count in a signed word, as the answer of the read does
+    const unsigned long long most = (~0ULL >> 1u) / array_extent->element_bytes;
     for (unsigned int axis = rank; axis > 0u; axis -= 1u)
     {
+        const unsigned long long size = taken.sizes[axis - 1u];
+        ok = ok && ENGINE_CHECK((size == 0ULL) || (elements <= (most / size)), &taken.sizes[axis - 1u], error,
+                                ENGINE_ERROR_REQUEST);
         stride[axis - 1u] = elements;
-        elements *= taken.sizes[axis - 1u];
+        elements *= ok ? size : 1ULL;
     }
     for (unsigned int target = 0u; ok && (target < 4u); target += 1u)
     {

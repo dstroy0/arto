@@ -505,13 +505,13 @@ static int entry_zarr_exact(unsigned long long number, OriorExactInteger *value)
            (orior_exact_add(value, &low, value) == ORIOR_EXACT_OK);
 }
 
-// 1 where the bytes of the array of `layout` are within the 64 bits that a crystal and its reader count in. The
+// 1 where the bytes of the array of `layout` count in a signed word of 64 bits, as the answer of its read does. The
 // metadata can name any sizes, and so the call counts them exactly before a step reads one of their products
 static int entry_zarr_sized(const ZarrLayout *layout)
 {
     OriorExactInteger bytes;
     OriorExactInteger most;
-    int ok = entry_zarr_exact(layout->extent.element_bytes, &bytes) && entry_zarr_exact(~0ULL, &most);
+    int ok = entry_zarr_exact(layout->extent.element_bytes, &bytes) && entry_zarr_exact(~0ULL >> 1u, &most);
     for (unsigned int axis = 0u; ok && (axis < layout->extent.rank); axis += 1u)
     {
         OriorExactInteger size;
