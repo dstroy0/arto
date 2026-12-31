@@ -14,6 +14,9 @@
 # take it away. A -d beside one that still runs must leave its folder. The system can also refuse a move after others.
 # Each member must then be in its place or whole in that folder. A -d after that must give them all.
 #
+# A source whose bytes are not those of its crystal must stay. The check changes one byte of a source while the pack
+# runs, after the pack read it. That is how a wrong read of the source looks to arto.
+#
 #     python3 -I entry_member_check.py <arto>
 import json
 import os
@@ -214,6 +217,54 @@ def refused(arto, room):
     return results
 
 
+def changed(arto, room):
+    """A byte of a source changed after the pack read it: of one file, and of a chunk of a store."""
+    results, caught = [], 0
+    samples = struct.pack("<8192H", *((at * 40503) % 65521 for at in range(8192))) * 128
+    head = "{'descr': '<u2', 'fortran_order': False, 'shape': (4, 512, 512), }"
+    head = (head + " " * (63 - (10 + len(head)) % 64) + "\n").encode("ascii")
+    layout = {"zarr_format": 3, "node_type": "array", "shape": [4, 512, 512], "data_type": "uint16", "fill_value": 0,
+              "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [4, 512, 512]}},
+              "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+              "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}], "attributes": {}}
+    for kind in ("npy", "zarr"):
+        folder = os.path.join(room, "changed_" + kind)
+        source = os.path.join(folder, "volume." + kind)
+        data = source if kind == "npy" else os.path.join(source, "c", "0", "0", "0")
+        os.makedirs(os.path.dirname(data))
+        with open(data, "wb") as file:
+            file.write((b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head if kind == "npy" else b"") + samples)
+        if kind == "zarr":
+            with open(os.path.join(source, "zarr.json"), "wb") as file:
+                file.write(json.dumps(layout).encode("ascii"))
+        running = subprocess.Popen([arto, "-a", "zyx", "-P", "encode", source], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # a file beside the source shows that the pack has the samples in its memory
+        while running.poll() is None and len(os.listdir(folder)) == 1:
+            time.sleep(0.0005)
+        wrote = False
+        while running.poll() is None and not wrote:
+            try:
+                with open(data, "r+b") as file:
+                    file.seek(1000001)
+                    file.write(b"\xA5")
+                wrote = True
+            except OSError:
+                time.sleep(0.0005)
+        said = running.communicate()[0]
+        if wrote:
+            caught += 1
+            results.append((os.path.exists(data), "the pack of a %s removed a source that is not in its crystal" % kind))
+            results.append((b"kept" in said or b"not compressed" in said, "no word says that the %s stays" % kind))
+    # the same source with no change goes
+    source = os.path.join(room, "changed_npy", "whole.npy")
+    with open(source, "wb") as file:
+        file.write(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head + samples)
+    subprocess.run([arto, "-a", "zyx", "-P", "encode", source], capture_output=True, check=True)
+    results.append((not os.path.exists(source), "a source with no change stayed"))
+    print("  changes: %d of 2 sources changed while a pack ran" % caught)
+    return results
+
+
 def main():
     arto = os.path.abspath(sys.argv[1])
     room = os.path.abspath(os.path.join("build", "entry_member_check"))
@@ -251,7 +302,7 @@ def main():
             if not passed:
                 print("  FAIL  %s: %s" % (case, what))
         print("  %s: the names are %s here" % (case, "one file" if meets else "each a file"))
-    for passed, what in stopped(arto, room) + unlocked(arto, room) + refused(arto, room):
+    for passed, what in stopped(arto, room) + unlocked(arto, room) + refused(arto, room) + changed(arto, room):
         checks += 1
         failed += 0 if passed else 1
         if not passed:

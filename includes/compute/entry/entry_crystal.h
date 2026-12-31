@@ -511,9 +511,10 @@ extern "C"
         void *context;
     } EntryFileHeard;
 
-    // one file that the bridge writes: its path under the folder, not ended by a zero, and its bytes
+    // One file that the bridge writes: its path under the folder, with no zero at its end, and its bytes. The word
+    // `crc` is the CRC-32 of the bytes, as the read of the source gave it and the construction set holds it
     typedef int (*EntryParentFile)(void *context, const char *name, unsigned long long name_length,
-                                   unsigned long long bytes);
+                                   unsigned long long bytes, unsigned long long crc);
 
     // The files that the bridge writes from the crystal or shard at `crystal`, in their order, each handed to `each`.
     // The call reads the crystal's head and the construction set alone, and decodes no crystal. The bridge checks the

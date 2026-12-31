@@ -53,7 +53,7 @@ Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, 
 
 For any other source, `-d` stops with an error and writes no file.
 
-A source goes once its crystal checks and the bridge writes it again byte for byte. A source with no bridge stays, and the flag `-k` keeps each source.
+Before a source goes, arto reads the crystal back from the disk. Its seal must agree, and the crystal must give the source again byte for byte. Then arto reads the source a second time, past the cache of the system. The source stays where a byte differs from the crystal. A source with no bridge stays, and the flag `-k` keeps each source.
 
 ### A stop in a compress
 

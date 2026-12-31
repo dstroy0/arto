@@ -638,6 +638,7 @@ typedef struct
     unsigned long long name_at;
     unsigned long long name_length;
     unsigned long long bytes;
+    unsigned long long crc;
     unsigned long long matched;
 } ArtoParentFile;
 
@@ -653,7 +654,8 @@ typedef struct
     unsigned long long name_capacity;
 } ArtoParentList;
 
-static int arto_parent_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+static int arto_parent_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes,
+                             unsigned long long crc)
 {
     ArtoParentList *const list = (ArtoParentList *)context;
     if (list->files != EMBED_NULL)
@@ -667,6 +669,7 @@ static int arto_parent_heard(void *context, const char *name, unsigned long long
         file->name_at = list->name_bytes;
         file->name_length = name_length;
         file->bytes = bytes;
+        file->crc = crc;
         file->matched = 0ULL;
         EMBED_CALL(memor.cpy, MemoriaCfg, .dst = &list->names[list->name_bytes], .src = name,
                    .bytes = (embed_word)name_length);
@@ -793,6 +796,35 @@ static int arto_parent_read(const char *crystal, ArtoParentList *list)
     return ok;
 }
 
+// The bytes that one step of the second read of a source takes, few enough for a small -M
+#define ARTO_AGAIN_BYTES (64ULL << 10u)
+
+// 1 where the file at `path`, read again from the device, holds the bytes of `file`. The construction set of the crystal
+// on the device holds their CRC-32. The first read of the source gave that CRC-32 and the samples, and a fault in that
+// read is thus in both. Only a second read shows it. The read goes past the cache of the system, which can hold the
+// bytes of the first one
+static int arto_file_again(const char *path, const ArtoParentFile *file)
+{
+    // the room of one step goes back as the call ends: a cell of the temporary tier
+    const unsigned long long room = (file->bytes < ARTO_AGAIN_BYTES) ? file->bytes : ARTO_AGAIN_BYTES;
+    unsigned char *const cell = (unsigned char *)platform_cell_taken(
+        (embed_word)room + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
+    int ok = cell != EMBED_NULL;
+    // the CRC-32 of no bytes is 0
+    unsigned long long crc = 0ULL;
+    for (unsigned long long at = 0ULL; ok && (at < file->bytes);)
+    {
+        const unsigned long long left = file->bytes - at;
+        const unsigned long long step = (left < room) ? left : room;
+        unsigned long long got = 0ULL;
+        ok = platform_file_read_uncached(path, at, cell, step, &got) && (got == step);
+        crc = ok ? zip_crc32_continue(crc, cell, step) : crc;
+        at += step;
+    }
+    platform_cell_released(cell, platform_place_g_program_owner);
+    return ok && (crc == file->crc);
+}
+
 // The check of a folder against the files of its parent, and then the removal of the files that matched
 typedef struct
 {
@@ -849,7 +881,8 @@ static int arto_source_heard(ArtoWalk *walk, unsigned int event)
     }
     unsigned long long bytes = 0ULL;
     const int same = (file != EMBED_NULL) && (file->matched == 0ULL) && (platform_path_linked(walk->path) == 0) &&
-                     platform_file_size(walk->path, &bytes) && (bytes == file->bytes);
+                     platform_file_size(walk->path, &bytes) && (bytes == file->bytes) &&
+                     arto_file_again(walk->path, file);
     if (same)
     {
         file->matched = 1ULL;
@@ -917,7 +950,10 @@ static const char *arto_source_removed(const char *source, const char *crystal)
         const int whole = (list.count == 1ULL) && platform_file_size(source, &bytes) &&
                           (bytes == list.files[0].bytes) &&
                           (arto_names_ordered(list.names, list.files[0].name_length, base, arto_length(base)) == 0);
-        why = (whole == 0)                    ? "its parent is not the whole file"
+        why = (whole == 0) ? "its parent is not the whole file"
+              : (arto_file_again(source, &list.files[0]) == 0)
+                  ? "its bytes, read again from the device, are not those of the crystal. Run -t on the crystal, and "
+                    "compress the source again"
               : (arto_file_gone(source) == 0) ? "the system did not remove it"
                                               : EMBED_NULL;
     }
@@ -932,7 +968,7 @@ static const char *arto_source_removed(const char *source, const char *crystal)
         check.removing = 1;
         const int gone = whole && arto_walked(walk, source, arto_source_heard, &check) && (check.stayed == 0ULL) &&
                          platform_folder_removed(source);
-        why = (whole == 0)  ? "its files are not those of its parent"
+        why = (whole == 0)  ? "its files, read again from the device, are not those of its parent"
               : (gone == 0) ? "the system did not remove each of its files"
                             : EMBED_NULL;
         platform_cell_released(walk, platform_place_g_program_owner);
@@ -1097,9 +1133,11 @@ typedef struct
     const char *folder;
 } ArtoRestore;
 
-static int arto_file_restored(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+static int arto_file_restored(void *context, const char *name, unsigned long long name_length, unsigned long long bytes,
+                              unsigned long long crc)
 {
     (void)bytes;
+    (void)crc;
     const ArtoRestore *const restore = (const ArtoRestore *)context;
     char path[ENTRY_PATH_CAPACITY];
     VerbaLinea line = mmgr_line_over(path, EMBED_SIZEOF(path));
@@ -1398,10 +1436,12 @@ typedef struct
     EngineError *error;
 } ArtoPackFile;
 
-static int arto_pack_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+static int arto_pack_heard(void *context, const char *name, unsigned long long name_length, unsigned long long bytes,
+                           unsigned long long crc)
 {
     ArtoPackFile *const file = (ArtoPackFile *)context;
     (void)bytes;
+    (void)crc;
     file->files += 1ULL;
     return (file->files != 1ULL) ||
            entry_member_path(file->folder, name, name_length, file->path, EMBED_SIZEOF(file->path), file->error);
@@ -1650,8 +1690,10 @@ static int arto_cached(const ArtoMountCtx *ctx, const char *path, char *out, emb
 
 // One file of the listed crystal: in the counting pass its count and the bytes of its path, else its place in the
 // tree. Its path is the crystal's name with ".parent", as -d names the folder, then the member's name
-static int arto_mount_listed(void *context, const char *name, unsigned long long name_length, unsigned long long bytes)
+static int arto_mount_listed(void *context, const char *name, unsigned long long name_length, unsigned long long bytes,
+                             unsigned long long crc)
 {
+    (void)crc;
     ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
     const char *const base = arto_base(ctx->crystals[ctx->listing].path);
     const unsigned long long length = arto_length(base) + 8ULL + name_length + 1ULL;

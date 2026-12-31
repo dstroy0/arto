@@ -23,7 +23,9 @@ The two builds write the same crystal from the same source.
 
 The flag `-p` with any call gives the time of each phase after the run. The flag `-s` writes a seal, `.ksg`, beside each file of the crystal. Each call that takes a `.kcr` also takes a shard, `.ksh`.
 
-The crystal of a source takes its modify time and its mode, and `-d` gives them to each file it writes. A source goes once its crystal checks and the bridge writes it again byte for byte. A format with no bridge keeps its source. The flag `-k` keeps each source, and `-m` and `-n` keep it too.
+The crystal of a source takes its modify time and its mode, and `-d` gives them to each file it writes. Before a source goes, arto reads the crystal back from the disk. Its seal must agree, and the crystal must give the source again byte for byte.
+
+Then arto reads the source a second time, past the cache of the system. The source stays where a byte differs from the crystal. A format with no bridge keeps its source. The flag `-k` keeps each source, and `-m` and `-n` keep it too.
 
 A `-d` writes its files into a new folder, `.<process>.<turn>.writing`, inside the folder that takes them. They move to their places when each of them is whole, over any file of the same name. A `-d` that fails before the moves leaves the folder as it was. The volume needs room for the old files and the new ones for that time.
 

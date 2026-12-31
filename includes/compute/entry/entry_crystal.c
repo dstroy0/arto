@@ -822,7 +822,7 @@ static int entry_side_listed(const EngineSideBytes *side, unsigned long long fil
         const unsigned long long length = side->name_start[leaf + 1ULL] - side->name_start[leaf];
         // the bridge refuses a name that leaves its folder, and so the list names no file that the bridge never writes
         ok = ENGINE_CHECK(entry_member_name_kept(name, length), name, error, ENGINE_ERROR_REQUEST) &&
-             each(context, name, length, side->member_bytes[leaf]);
+             each(context, name, length, side->member_bytes[leaf], side->member_crc[leaf]);
     }
     return ok;
 }
