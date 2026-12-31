@@ -90,6 +90,9 @@ done
 # file's seal beside it
 SOURCES+=("$BASE_INCLUDES/file_defs/krep/disk/krep_disk.c" "$BASE_INCLUDES/file_defs/ksg/ksg_seal.c"
           "$EXPORT_INCLUDES/base/whole_file/whole_file.c" "${EXACT_TYPES_INTEGERS[@]}" "${PLATFORM_MOUNT[@]}")
+# The revision of the tree that `arto -V` gives: the commit, and a mark where the tree has changes past it
+REVISION="$(git -C "$TOP" describe --always --dirty 2> /dev/null || echo unknown)"
+INCLUDES+=("-DARTO_REVISION=\"$REVISION\"")
 # the shared C of the period that the reader of periodic interference reads. Its device body is among the .cu sources
 SOURCES+=("$TOP/includes/compute/period/period.c")
 
