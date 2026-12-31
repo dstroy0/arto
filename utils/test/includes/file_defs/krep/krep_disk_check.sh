@@ -14,9 +14,7 @@ OUT="$TOP/build/krep_disk_check"
 mkdir -p "$OUT"
 source "$TOP/utils/tools/toolchain_where.sh"
 source "$TOP/includes/build_sources.sh"
-cc -std=c11 "${FILE_DEFS_LTO_CC[@]}" "${PLATFORM_LINUX_WORDS[@]+"${PLATFORM_LINUX_WORDS[@]}"}" -O2 -Wall -Wextra \
-    -ffunction-sections -fdata-sections -Wl,--gc-sections "${EXACT_TYPES_FLAGS[@]}" \
-    -I "$TOP/deps/embedded_types/include" -I "$TOP" -o "$OUT/krep_disk_check" "$HERE/krep_disk_check.c" \
-    "$TOP/includes/compute/entry/entry_error.c" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" ||
-    { echo "  build failed: krep_disk_check did not compile"; exit 2; }
-"$OUT/krep_disk_check"
+source "$TOP/utils/test/check_program.sh"
+check_program_built "$OUT/krep_disk_check" -I "$TOP/deps/embedded_types/include" "$HERE/krep_disk_check.c" \
+    "$TOP/includes/compute/entry/entry_error.c" || { echo "  build failed: krep_disk_check did not compile"; exit 2; }
+"$CHECK_PROGRAM"

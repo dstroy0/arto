@@ -1,0 +1,67 @@
+# arto - Copyright (C) 2026 Douglas Quigg (dstroy0) <dquigg123@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
+#
+# The store of arto's k-files on each system and its file system. These are ext4 on Linux, APFS on macOS and NTFS on
+# Windows.
+#
+# The check krep_disk_check holds the order of the steps of a write to a disk in memory. The check krep_shard_check
+# holds the shard to its rows. The check entry_stop_check stops arto at points spread over a compress, with no chance to
+# clean up. Each stop must leave the source or a whole crystal.
+#
+# The stop check here compresses a source of 4 x 256 x 256 samples. A run by hand takes 6 x 1,024 x 1,024. The smaller
+# source lets the 48 stops end in minutes, and the stops then fall closer together in time. A runner stops the process
+# alone. No check here makes a loss of power.
+
+name: store
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "includes/**"
+      - "deps/**"
+      - "ui/arto/**"
+      - "utils/test/**"
+      - ".github/workflows/store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  store:
+    name: Store (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: krep_disk_check
+        shell: bash
+        run: bash utils/test/includes/file_defs/krep/krep_disk_check.sh
+
+      - name: krep_shard_check
+        shell: bash
+        run: bash utils/test/includes/file_defs/krep/krep_shard_check.sh
+
+      - name: Build arto
+        shell: bash
+        run: bash ui/arto/build_arto.sh
+
+      - name: entry_stop_check
+        shell: bash
+        run: |
+          arto=build/arto/arto
+          [ -f "$arto.exe" ] && arto="$arto.exe"
+          "$(command -v python3 || command -v python)" -I utils/test/includes/compute/entry/entry_stop_check.py \
+              "$arto" 48 4 256 256
