@@ -6310,6 +6310,29 @@ these times say nothing of the cost of the change. The spread of the stops follo
 An old crystal is at the path, and a compress under `-f` fails in the read of its source. That compress must leave
 the old crystal byte for byte. arto with the change leaves it. arto of main 257a471 takes it away.
 
-The check stops the process, and not the system. A loss of power can lose what a device keeps in its own cache, and no
-test here makes one. All these runs are on ext4 under Linux. No run is yet on NTFS under Windows, or on macOS. The time
-of a compress before and after the change is not yet measured on an idle machine. Status: measured.
+The same checks then ran on arto 92a9667, with base 4e8d82a and its one writer of k-files, on NTFS under Windows 11
+with clang. `krep_disk_check` passed 11 of 11 and `krep_shard_check` 13 of 13. Of the 48 stops of `entry_stop_check`,
+11 left the source alone, 6 left both, 31 left a whole crystal alone, and 0 left neither. 6 of the stops fell in a
+write, with a k-file of the run in the folder. The check under `-f` passed.
+
+The workflow `store.yml` runs the three checks on the runners of GitHub. Each runner prints the file system of its work
+folder. On arto a05bfd4 all three passed on each runner:
+
+| runner | file system | stops of 48 in a write |
+|---|---|---|
+| ubuntu-latest | ext4 | 22 |
+| macos-latest | APFS | 13 |
+| windows-latest | NTFS | 23 |
+
+A run by hand puts one fault into the writer, and the check that must see it then fails on each of the three runners.
+
+| fault | what it does | check that fails |
+|---|---|---|
+| place | writes the k-file at its own path, with no move | `krep_disk_check`, 7 of 11 |
+| close | moves the k-file with no close to the device | `krep_disk_check`, 2 of 11; on Windows the whole run of arto fails too |
+| early | removes the source once it is read | `entry_stop_check` |
+| shard | takes a first tag of any place in the walk of a shard | `krep_shard_check`, 2 of 13 |
+
+The checks stop the process, and not the system. A loss of power can lose what a device keeps in its own cache, and no
+test here makes one. No run writes through a network drive or to a USB stick. No run measures the time of a compress
+before and after the change on an idle machine. Status: measured.

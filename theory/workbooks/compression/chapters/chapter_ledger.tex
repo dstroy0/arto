@@ -8498,4 +8498,39 @@ A whole run took 61,235,591 us, 54,995,727 us and 38,229,259 us. Other builds ra
 
 An old crystal is at the path, and a compress under \texttt{-\allowbreak{}f} fails in the read of its source. That compress must leave the old crystal byte for byte. arto with the change leaves it. arto of main 257a471 takes it away.
 
-The check stops the process, and not the system. A loss of power can lose what a device keeps in its own cache, and no test here makes one. All these runs are on ext4 under Linux. No run is yet on NTFS under Windows, or on macOS. The time of a compress before and after the change is not yet measured on an idle machine. Status: measured.
+The same checks then ran on arto 92a9667, with base 4e8d82a and its one writer of k-files, on NTFS under Windows 11 with clang. \texttt{krep\_\allowbreak{}disk\_\allowbreak{}check} passed 11 of 11 and \texttt{krep\_\allowbreak{}shard\_\allowbreak{}check} 13 of 13. Of the 48 stops of \texttt{entry\_\allowbreak{}stop\_\allowbreak{}check}, 11 left the source alone, 6 left both, 31 left a whole crystal alone, and 0 left neither. 6 of the stops fell in a write, with a k-file of the run in the folder. The check under \texttt{-\allowbreak{}f} passed.
+
+The workflow \texttt{store.\allowbreak{}yml} runs the three checks on the runners of GitHub. Each runner prints the file system of its work folder. On arto a05bfd4 all three passed on each runner:
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.4473\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2736\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.2791\linewidth-2\tabcolsep\relax}}
+\toprule
+runner & file system & stops of 48 in a write \\
+\midrule
+\endhead
+ubuntu-latest & ext4 & 22 \\
+macos-latest & APFS & 13 \\
+windows-latest & NTFS & 23 \\
+\bottomrule
+\end{longtable}
+}
+
+A run by hand puts one fault into the writer, and the check that must see it then fails on each of the three runners.
+
+{\small
+\setlength{\tabcolsep}{6pt}
+\begin{longtable}{>{\RaggedRight\arraybackslash}p{\dimexpr0.1704\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.3647\linewidth-2\tabcolsep\relax}>{\RaggedRight\arraybackslash}p{\dimexpr0.4649\linewidth-2\tabcolsep\relax}}
+\toprule
+fault & what it does & check that fails \\
+\midrule
+\endhead
+place & writes the k-file at its own path, with no move & \texttt{krep\_\allowbreak{}disk\_\allowbreak{}check}, 7 of 11 \\
+close & moves the k-file with no close to the device & \texttt{krep\_\allowbreak{}disk\_\allowbreak{}check}, 2 of 11; on Windows the whole run of arto fails too \\
+early & removes the source once it is read & \texttt{entry\_\allowbreak{}stop\_\allowbreak{}check} \\
+shard & takes a first tag of any place in the walk of a shard & \texttt{krep\_\allowbreak{}shard\_\allowbreak{}check}, 2 of 13 \\
+\bottomrule
+\end{longtable}
+}
+
+The checks stop the process, and not the system. A loss of power can lose what a device keeps in its own cache, and no test here makes one. No run writes through a network drive or to a USB stick. No run measures the time of a compress before and after the change on an idle machine. Status: measured.

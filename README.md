@@ -38,6 +38,20 @@ For any other source, `-d` stops with an error and writes no file.
 
 A source goes once its crystal checks and the bridge writes it again byte for byte. A source with no bridge stays, and the flag `-k` keeps each source.
 
+### A stop in a compress
+
+A source goes only after its crystal and its construction set are on the device, each in its place. Each file goes beside its place first, as `<path>.<process>.writing`. It then goes to the device and into its place, and its folder goes to the device last. A stop of arto at any time thus leaves the source, or a whole crystal that gives the source back. A file that ends in `.writing` can stay after a stop, and arto never reads it.
+
+The workflow [store](https://github.com/dstroy0/arto/actions/workflows/store.yml) shows this on each push, on each system below. One check stops each write of a k-file after each of its steps, on a disk in memory. The other check stops arto 48 times in a compress, with SIGKILL or TerminateProcess, and then reads the folder.
+
+| system | file system | where |
+| --- | --- | --- |
+| Linux | ext4 | the runner ubuntu-latest of GitHub, and WSL 2 on a PC |
+| macOS | APFS | the runner macos-latest of GitHub |
+| Windows | NTFS | the runner windows-latest of GitHub, and a PC |
+
+**No check cuts the power.** A loss of power can lose what the device holds in its own cache, and no check here makes one. No check writes through a network drive or to a USB stick. Where a loss of power is a risk, or the crystal goes to such a drive, keep each source with `-k`.
+
 ## Commands
 
 | call | what it does |
