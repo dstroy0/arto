@@ -443,13 +443,16 @@ static int check_one_form(unsigned int rounds, unsigned int *taken)
     return holds;
 }
 
+#define CHECK_SHARD_WORD KREP_TYPE_WORD('K', 'S', 'H', '\0')
+#define CHECK_LAYOUT ((unsigned char)KREP_LAYOUT_WRITTEN(CHECK_SHARD_WORD))
+// the number of the layout in the head of each shard that the check makes by hand
+static unsigned char s_layout = CHECK_LAYOUT;
+
 // the file: the opening, the format word, the parent and these bytes
 static void check_made(unsigned char format, unsigned char parent, const unsigned char *bytes, unsigned long long count)
 {
     // The Lean takes the opening as given. The writer of a shard puts this number of layout in the head
-    static const unsigned char opening[16] = {
-        'K', 'R', 'E', 'P', 0u, 0u, 0u, 0u, 'K', 'S', 'H', 0u,
-        (unsigned char)KREP_LAYOUT_WRITTEN(KREP_TYPE_WORD('K', 'S', 'H', '\0')), 0u, 0u, 0u};
+    const unsigned char opening[16] = {'K', 'R', 'E', 'P', 0u, 0u, 0u, 0u, 'K', 'S', 'H', 0u, s_layout, 0u, 0u, 0u};
     const unsigned char limbs[8] = {format, 0u, 0u, 0u, parent, 0u, 0u, 0u};
     const long long file = check_file_made("shard");
     (void)check_file_put(file, opening, EMBED_SIZEOF(opening));
@@ -589,6 +592,17 @@ int program_main(int argc, char **argv)
     (void)argc;
     (void)argv;
     check_line("row", "a shard of two parts has the bytes and the places of the Lean", check_row());
+
+    // the reader takes each number of a layout from the least to the written one
+    int layouts = 1;
+    for (unsigned int layout = 0u; layout < 256u; layout += 1u)
+    {
+        s_layout = (unsigned char)layout;
+        const int taken = (layout >= KREP_LAYOUT_LEAST(CHECK_SHARD_WORD)) && (layout <= CHECK_LAYOUT);
+        layouts = layouts && (check_refused(7u, 10u, 1ULL, 1ULL, 24ULL, 1ULL, 32ULL) == !taken);
+    }
+    s_layout = CHECK_LAYOUT;
+    check_line("row", "a shard reads under each number of a layout that the reader takes, and under no other", layouts);
 
     // refused_none, and the refusals of indexed_only
     KrepShardPart parts[CHECK_PARTS];
