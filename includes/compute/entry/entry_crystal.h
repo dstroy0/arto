@@ -509,6 +509,11 @@ extern "C"
     // seal as it writes. 1, or 0 with the error set, also where the parent's format has no bridge
     int entry_parent_listed(const char *crystal, EntryParentFile each, void *context, EngineError *error);
 
+    // The path under `folder` of the member that `name` names, into `path`. The call makes the folders before the
+    // member. It refuses a name that leaves `folder`. 1, or 0 with the error set
+    int entry_member_path(const char *folder, const char *name, unsigned long long name_length, char *path,
+                          embed_word capacity, EngineError *error);
+
     // The parent's members of an open view written under `folder`, each name kept inside it. `heard`, where not
     // EMBED_NULL, takes the word of each member once its file is whole
     int entry_parent_filed(const EngineView *view, const char *folder, const EntryFileHeard *heard, EngineError *error);

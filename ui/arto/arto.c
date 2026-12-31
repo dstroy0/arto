@@ -15,9 +15,10 @@
 // sources, or for its crystals under -d, -t and -l. The flags -q, -v, --tsv, -T, -h and -V are as arto_usage gives
 // them. The run ends with 0 where each path passes, 1 where one fails, and 2 where arto cannot read the words.
 //
-// `arto -F <folder> [-o <cache>] <in.kcr>...` mounts the crystals' parents at the folder, read only, until
+// `arto -F <folder> [-W] [-o <cache>] <in.kcr>...` mounts the crystals' parents at the folder, read only, until
 // `fusermount3 -u <folder>`. A parent's files show at once. The bridge writes a parent into the cache only as a reader
-// opens one of its files. A read waits for its own bytes alone. On Linux alone, through FUSE (platform_mount.h).
+// opens one of its files. With -W the folder takes writes, and each goes into the shard on top of its parts. A read
+// waits for its own bytes alone. On Linux alone, through FUSE (platform_mount.h).
 //
 // `arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>` runs the sieve of the set N*
 // over the source. It reports each term's bytes against kcr's crystal. It writes no file (arto_sieve.c). -P's goal
@@ -36,15 +37,16 @@
 // takes the -M of the compress. The lower of a crystal takes its lanes on the device.
 // Each call above takes a .ksh where it takes a .kcr
 #include "../../includes/compute/entry/entry_crystal.h"
-#include "file_defs/krep/disk/krep_disk.h"
-#include "file_defs/ksg/ksg.h"
-#include "platform/platform.h"
-#include "platform/platform_mount.h"
 #include "arto_sieve.h"
 #include "ascii_persona_bitorum/ascii_persona_bitorum.h"
 #include "cellularum_laboro/cellularum_laboro.h"
+#include "compute/entry/entry_change.h"
 #include "embed_atomic.h"
+#include "file_defs/krep/disk/krep_disk.h"
+#include "file_defs/ksg/ksg.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/platform.h"
+#include "platform/platform_mount.h"
 
 // The pool where no -M names one. A crystal holds a whole sample in memory while it codes, and the pool takes its
 // pages only as the program touches them
@@ -88,6 +90,8 @@ typedef struct
     // 1 where -s asks for a seal (.ksg) beside each file of the crystal
     int sealed;
     const char *out;
+    // 1 where -W lets the mount take writes
+    int writes;
     // the folder that -F mounts
     const char *folder;
     const char *member;
@@ -206,13 +210,15 @@ static void arto_usage(int errors)
               "     passes, 1 where one fails, and 2 where arto cannot read the words\n"
               "     --tsv writes -t and -l as a table: a line of names, then a line of fields for each path\n"
               "     -T <threads> runs the work on that many threads at most\n"
-              "     arto -F <folder> [-o <cache>] <in.kcr>...\n"
+              "     arto -F <folder> [-W] [-o <cache>] <in.kcr>...\n"
               "     arto -N [-m <member>] [-a <axes>] [-n <channel>] [-M <bytes>] [-P <goal>] <source>\n"
               "     -N runs the sieve of the noise catalog over the source and writes no file. Under the size\n"
               "     it offers each reader with a term, and under the encode or the decode only those that pay alone.\n"
               "     An image that -M tiles runs the sieve over each tile, one tile in memory at a time\n"
               "     -F mounts each parent at <folder>/<in.kcr>.parent, read only, and writes a parent into the\n"
               "     cache (<folder>.cache where -o names none) as a reader opens one of its files; Linux alone\n"
+              "     -W lets the mount of one shard take writes: each goes into the shard as a part of its own, after\n"
+              "     the crystals, and -d, -t, -l and a later -F read the files with every write in them\n"
               "     a FITS source of many images gives <source>.ksh, a shard, and -d, -t and -l take it\n"
               "     a zarr store whose chunks are raw, zstd, zlib, gzip, or blosc of lz4 gives a shard too, and so\n"
               "     does an N5 store whose blocks are raw, zlib or gzip. -d writes each file back\n"
@@ -289,6 +295,10 @@ static int arto_parsed(int argc, char **argv, ArtoArgs *args)
         else if (arto_same(word, "-r"))
         {
             args->recursive = 1;
+        }
+        else if (arto_same(word, "-W"))
+        {
+            args->writes = 1;
         }
         else if (arto_same(word, "-q"))
         {
@@ -1021,6 +1031,17 @@ static void arto_parent_restored(const char *crystal, const char *folder)
     (void)entry_parent_listed(crystal, arto_file_restored, &restore, &error);
 }
 
+// the words for the writes on top of a shard's crystals, where it has any
+static void arto_changes_said(VerbaLinea *line, unsigned long long changes)
+{
+    if (changes != 0ULL)
+    {
+        mmgr_line_put(line, ", with ");
+        mmgr_line_decimal(line, changes, 1u);
+        mmgr_line_put(line, (changes == 1ULL) ? " write on top" : " writes on top");
+    }
+}
+
 static int arto_decompress(const ArtoArgs *args, const char *crystal)
 {
     char folder[ENTRY_PATH_CAPACITY];
@@ -1043,10 +1064,18 @@ static int arto_decompress(const ArtoArgs *args, const char *crystal)
             arto_failed(crystal, "its parent was not written from its crystals", &error);
             return 0;
         }
+        unsigned long long changes = 0ULL;
+        if (entry_changes_filed(crystal, folder, &changes, &error) == 0)
+        {
+            arto_failed(crystal, "the writes on top of its crystals did not go into its files", &error);
+            return 0;
+        }
         char said[ARTO_LINE_BYTES];
         VerbaLinea told = mmgr_line_over(said, EMBED_SIZEOF(said));
         mmgr_line_put(&told, folder);
-        mmgr_line_put(&told, ": the parent written again from every crystal, checked against its CRC-32 and size\n");
+        mmgr_line_put(&told, ": the parent written again from every crystal, checked against its CRC-32 and size");
+        arto_changes_said(&told, changes);
+        mmgr_line_ch(&told, '\n');
         arto_say(0, &told);
         arto_parent_restored(crystal, folder);
         return 1;
@@ -1110,9 +1139,11 @@ static int arto_test(const char *crystal, unsigned long long lanes_most)
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
     // a shard's crystals share one construction set, and so its check writes the parent again in memory too
     const int sharded = entry_is_shard(crystal);
+    unsigned long long changes = 0ULL;
     if (sharded)
     {
-        if (entry_shard_filed(crystal, EMBED_NULL, EMBED_NULL, lanes_most, &record, &error) == 0)
+        if ((entry_shard_filed(crystal, EMBED_NULL, EMBED_NULL, lanes_most, &record, &error) == 0) ||
+            (entry_changes_filed(crystal, EMBED_NULL, &changes, &error) == 0))
         {
             arto_failed(crystal, "did not verify against its seals and its parent", &error);
             return arto_test_failed(crystal);
@@ -1131,6 +1162,10 @@ static int arto_test(const char *crystal, unsigned long long lanes_most)
     mmgr_line_put(&line, crystal);
     mmgr_line_put(&line, (s_arto_tsv != 0) ? "\tpass\t" : ": every root of its seal verifies, root ");
     entry_signum_text(&line, &root);
+    if (s_arto_tsv == 0)
+    {
+        arto_changes_said(&line, changes);
+    }
     mmgr_line_ch(&line, '\n');
     arto_say(0, &line);
     return 1;
@@ -1209,7 +1244,9 @@ static int arto_shard_list(const char *shard)
         }
         else
         {
-            mmgr_line_put(&line, (s_arto_tsv != 0) ? "construction\t\t\t\t\t" : "the construction set, ");
+            const int set = parts[part].kind == KSH_PART_CONSTRUCTION;
+            mmgr_line_put(&line, (s_arto_tsv != 0) ? (set ? "construction\t\t\t\t\t" : "write\t\t\t\t\t")
+                                                   : (set ? "the construction set, " : "a write on top, "));
             mmgr_line_decimal(&line, parts[part].count, 1u);
             mmgr_line_put(&line, (s_arto_tsv != 0) ? "\t\t\n" : " bytes\n");
         }
@@ -1271,11 +1308,15 @@ typedef struct
     unsigned long long first;
     unsigned long long files;
     embed_atomic_u32 state;
+    // 1 where the crystal has writes on top or takes them. A reader then waits until its files hold every write
+    int changed;
 } ArtoMountCrystal;
 
 typedef struct
 {
     unsigned long long crystal;
+    // the bytes of the file as the bridge writes it, before any write on top
+    unsigned long long bridged;
     // the bytes on the disk of each block, which the worker adds and the mount's thread reads
     embed_atomic_u32 *filled;
 } ArtoMountFile;
@@ -1309,6 +1350,8 @@ typedef struct
     embed_atomic_u32 stopping;
     PlatformWorker worker;
     int worker_started;
+    // the signum of the last write on the shard that takes writes, which the next write needs
+    EngineSignum last;
 } ArtoMountCtx;
 
 static ArtoMountCtx s_mount;
@@ -1362,6 +1405,7 @@ static int arto_mount_listed(void *context, const char *name, unsigned long long
     ctx->files[ctx->file_count].path = text;
     ctx->files[ctx->file_count].bytes = bytes;
     ctx->held[ctx->file_count].crystal = ctx->listing;
+    ctx->held[ctx->file_count].bridged = bytes;
     ctx->held[ctx->file_count].filled = filled;
     ctx->file_count += 1ULL;
     return formed;
@@ -1373,12 +1417,12 @@ static int arto_mount_placed(void *context, unsigned long long file, unsigned lo
 {
     ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
     const ArtoMountCrystal *const crystal = &ctx->crystals[ctx->bridging];
-    if ((file >= crystal->files) || (at > ctx->files[crystal->first + file].bytes) ||
-        (count > (ctx->files[crystal->first + file].bytes - at)))
+    if ((file >= crystal->files) || (at > ctx->held[crystal->first + file].bridged) ||
+        (count > (ctx->held[crystal->first + file].bridged - at)))
     {
         return 0;
     }
-    const unsigned long long bytes = ctx->files[crystal->first + file].bytes;
+    const unsigned long long bytes = ctx->held[crystal->first + file].bridged;
     embed_atomic_u32 *const filled = ctx->held[crystal->first + file].filled;
     const unsigned long long end = at + count;
     int whole = 0;
@@ -1418,7 +1462,9 @@ static void arto_mount_bridged(ArtoMountCtx *ctx, unsigned long long crystal)
              arto_cached(ctx, named, folder, EMBED_SIZEOF(folder));
     if (ok && entry_is_shard(path))
     {
-        ok = entry_shard_filed(path, folder, &heard, ctx->lanes_most, &record, &error);
+        unsigned long long changes = 0ULL;
+        ok = entry_shard_filed(path, folder, &heard, ctx->lanes_most, &record, &error) &&
+             entry_changes_filed(path, folder, &changes, &error);
     }
     else if (ok)
     {
@@ -1515,7 +1561,12 @@ static int arto_mount_opened(void *context, unsigned long long index)
         }
     }
     const EmbedAtomicU32LoadCfg state = {&ctx->crystals[crystal].state};
-    return embed_atomic_u32_load(&state) != ARTO_CRYSTAL_FAILED;
+    const unsigned int now = embed_atomic_u32_load(&state);
+    if (ctx->crystals[crystal].changed && (now == ARTO_CRYSTAL_ASKED))
+    {
+        return (int)PLATFORM_MOUNT_LATER;
+    }
+    return now != ARTO_CRYSTAL_FAILED;
 }
 
 // `count` bytes of file `index` from `at`, from the cache once every block they cover is on the disk
@@ -1529,8 +1580,11 @@ static long long arto_mount_read(void *context, unsigned long long index, unsign
     {
         return -1LL;
     }
-    const unsigned long long bytes = ctx->files[index].bytes;
-    for (unsigned long long block = at / ARTO_MOUNT_BLOCK; (block * ARTO_MOUNT_BLOCK) < (at + count); block += 1ULL)
+    const unsigned long long bytes = ctx->held[index].bridged;
+    // the files of a crystal with writes are whole before any reader has them open
+    const int streamed = !ctx->crystals[ctx->held[index].crystal].changed;
+    for (unsigned long long block = at / ARTO_MOUNT_BLOCK; streamed && ((block * ARTO_MOUNT_BLOCK) < (at + count));
+         block += 1ULL)
     {
         const unsigned long long block_end = (block + 1ULL) * ARTO_MOUNT_BLOCK;
         const unsigned long long size = ((block_end < bytes) ? block_end : bytes) - (block * ARTO_MOUNT_BLOCK);
@@ -1547,6 +1601,113 @@ static long long arto_mount_read(void *context, unsigned long long index, unsign
                      platform_file_read_at(cached, at, out, count, &got) && (got == count);
     // a read is at max the mount's 131072 bytes, which a long long holds
     return read ? (long long)count : -1LL;
+}
+
+// One change of a file of the mount: a part on the shard first, then the cached file that the readers have. Where the
+// file does not take it, the part goes off the shard again
+static int arto_mount_changed(ArtoMountCtx *ctx, unsigned long long index, const EntryChange *change,
+                              const unsigned char *bytes)
+{
+    const char *const shard = ctx->crystals[ctx->held[index].crystal].path;
+    const EngineSignum before = ctx->last;
+    char cached[ENTRY_PATH_CAPACITY];
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    if (!arto_cached(ctx, ctx->files[index].path, cached, EMBED_SIZEOF(cached)) ||
+        !entry_change_pushed(shard, change, bytes, &ctx->last, &error))
+    {
+        arto_failed(shard, "a write did not go on top of its parts", &error);
+        return 0;
+    }
+    if (!entry_change_placed(cached, change, bytes, &error))
+    {
+        arto_failed(cached, "a write did not go into the cache", &error);
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+        if (krep_shard_popped(shard, &error) == 0)
+        {
+            arto_failed(shard, "a write that failed stayed on top of its parts", &error);
+        }
+        ctx->last = before;
+        return 0;
+    }
+    return 1;
+}
+
+static int arto_mount_written(void *context, unsigned long long index, unsigned long long at,
+                              const unsigned char *bytes, unsigned long long count)
+{
+    ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
+    const EntryChange change = {ENTRY_CHANGE_WRITE, index - ctx->crystals[ctx->held[index].crystal].first, at, count};
+    return arto_mount_changed(ctx, index, &change, bytes);
+}
+
+static int arto_mount_resized(void *context, unsigned long long index, unsigned long long bytes)
+{
+    ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
+    const EntryChange change = {ENTRY_CHANGE_RESIZE, index - ctx->crystals[ctx->held[index].crystal].first, bytes,
+                                0ULL};
+    return arto_mount_changed(ctx, index, &change, EMBED_NULL);
+}
+
+static int arto_mount_synced(void *context, unsigned long long index)
+{
+    ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
+    const char *const shard = ctx->crystals[ctx->held[index].crystal].path;
+    EngineError error;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+    const int sent = krep_shard_synced(shard, &error);
+    if (sent == 0)
+    {
+        arto_failed(shard, "its writes did not reach the storage device", &error);
+    }
+    return sent;
+}
+
+// the size of a file after one change, for the tree of the mount
+static int arto_mount_sized(void *context, const EntryChange *change, const unsigned char *bytes)
+{
+    ArtoMountCtx *const ctx = (ArtoMountCtx *)context;
+    const ArtoMountCrystal *const crystal = &ctx->crystals[ctx->listing];
+    (void)bytes;
+    if (change->member >= crystal->files)
+    {
+        return 0;
+    }
+    unsigned long long *const size = &ctx->files[crystal->first + change->member].bytes;
+    const unsigned long long end = change->at + change->count;
+    *size = ((change->kind == ENTRY_CHANGE_RESIZE) || (end > *size)) ? end : *size;
+    return 1;
+}
+
+// The writes on top of each shard of the mount. They give the sizes of its files. The shard that takes writes gives its
+// last signum too. Each write passes the check of its signum here. 0 with the failure said
+static int arto_mount_changes(ArtoMountCtx *ctx, int writes)
+{
+    for (unsigned long long crystal = 0ULL; crystal < ctx->crystal_count; crystal += 1ULL)
+    {
+        const char *const path = ctx->crystals[crystal].path;
+        EngineError error;
+        EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
+        EntryParts parts;
+        if (!entry_is_shard(path))
+        {
+            continue;
+        }
+        ctx->listing = crystal;
+        int ok = entry_parts_read(path, &parts, &error);
+        if (ok)
+        {
+            ctx->crystals[crystal].changed = (writes != 0) || (parts.count > (parts.set + 1ULL));
+            ok = entry_changes_walked(path, &parts, arto_mount_sized, ctx, &ctx->last, &error);
+            entry_parts_given(&parts);
+        }
+        if (ok == 0)
+        {
+            arto_failed(path, "the writes on top of its crystals did not verify", &error);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 // The files of every crystal, read from their heads and construction sets: once to count them and once to place
@@ -1636,12 +1797,31 @@ static int arto_mount(const ArtoArgs *args)
     ctx->asked =
         (unsigned long long *)platform_cell_cleared((embed_word)ctx->crystal_count, EMBED_SIZEOF(unsigned long long),
                                                     platform_place_g_program_owner, PLATFORM_TIER_PERSISTENT);
+    int held = 0;
     int ok = (ctx->crystals != EMBED_NULL) && (ctx->asked != EMBED_NULL);
     for (unsigned long long crystal = 0ULL; ok && (crystal < ctx->crystal_count); crystal += 1ULL)
     {
         ctx->crystals[crystal].path = args->argv[args->first_path + (int)crystal];
     }
-    ok = ok && arto_mount_tree(ctx);
+    // A mount that takes writes holds its shard from here to its end. The open takes a stopped write off first
+    if (ok && args->writes)
+    {
+        unsigned long long parts = 0ULL;
+        if ((ctx->crystal_count != 1ULL) || (entry_is_shard(ctx->crystals[0].path) == 0))
+        {
+            arto_text(1, "arto: -W takes one shard (.ksh)\n");
+            ok = 0;
+        }
+        else if (krep_shard_resumed(ctx->crystals[0].path, EMBED_NULL, EMBED_NULL, 0ULL, &parts, &error) == 0)
+        {
+            arto_failed(ctx->crystals[0].path,
+                        "it did not open for writes: it is damaged, sealed by a .ksg, or another program writes to it",
+                        &error);
+            ok = 0;
+        }
+        held = ok;
+    }
+    ok = ok && arto_mount_tree(ctx) && arto_mount_changes(ctx, args->writes);
     char said[ARTO_LINE_BYTES];
     VerbaLinea err_msg = mmgr_line_over(said, EMBED_SIZEOF(said));
     if (ok)
@@ -1651,6 +1831,12 @@ static int arto_mount(const ArtoArgs *args)
         ctx->mount.context = ctx;
         ctx->mount.opened = arto_mount_opened;
         ctx->mount.read = arto_mount_read;
+        if (args->writes)
+        {
+            ctx->mount.written = arto_mount_written;
+            ctx->mount.resized = arto_mount_resized;
+            ctx->mount.synced = arto_mount_synced;
+        }
         char text[ARTO_LINE_BYTES];
         VerbaLinea line = mmgr_line_over(text, EMBED_SIZEOF(text));
         mmgr_line_put(&line, args->folder);
@@ -1658,7 +1844,8 @@ static int arto_mount(const ArtoArgs *args)
         mmgr_line_decimal(&line, ctx->file_count, 1u);
         mmgr_line_put(&line, " files of ");
         mmgr_line_decimal(&line, ctx->crystal_count, 1u);
-        mmgr_line_put(&line, " crystals served, read only, until fusermount3 -u unmounts it\n");
+        mmgr_line_put(&line, args->writes ? " crystals served, with writes, until fusermount3 -u unmounts it\n"
+                                          : " crystals served, read only, until fusermount3 -u unmounts it\n");
         arto_say(0, &line);
         ok = platform_mount_served(&ctx->mount, args->folder, &err_msg);
     }
@@ -1668,6 +1855,12 @@ static int arto_mount(const ArtoArgs *args)
     if (ctx->worker_started)
     {
         platform_worker_joined(&ctx->worker);
+    }
+    // every write that a reader made goes to the storage device, after a mount that failed too
+    if (held && (krep_shard_ended(ctx->crystals[0].path, 1, &error) == 0))
+    {
+        arto_failed(ctx->crystals[0].path, "its last writes did not reach the storage device", &error);
+        ok = 0;
     }
     arto_mount_released(ctx);
     if ((ok == 0) && (mmgr_line_finish(&err_msg) != 0u))

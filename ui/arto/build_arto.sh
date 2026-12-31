@@ -40,7 +40,7 @@ PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack for
           formats/dicom codecs/ljpeg formats/splice formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
           codecs/plio codecs/hcompress compute/instrument/noise_catalog)
 INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack")
-SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error}.c
+SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,change,error}.c
          "${ARTO_DEVICE:-$TOP/includes/compute/entry/entry_no_device.c}")
 for portable in "${PORTABLE[@]}"; do
     for includes in "$TOP/includes" "$BASE_INCLUDES" "$EXPORT_INCLUDES"; do

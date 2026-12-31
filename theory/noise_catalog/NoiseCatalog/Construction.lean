@@ -28,6 +28,45 @@ namespace NoiseCatalog.Construction
 
 open NoiseCatalog.Head NoiseCatalog.Shard
 
+/-! ## Two numbers side by side -/
+
+/-- Two numbers, each in the form of 7 bits a byte. -/
+def putTag (kind count : Nat) : List Nat := put 10 kind ++ put 10 count
+
+/-- Two numbers, and the bytes after them. -/
+def readTag (bs : List Nat) : Option (Nat × Nat × List Nat) :=
+  match read bs with
+  | none => none
+  | some (k, r) => (read r).map (fun q => (k, q.1, q.2))
+
+theorem readTag_put (k c : Nat) (rest : List Nat) (hk : k < word) (hc : c < word) :
+    readTag (putTag k c ++ rest) = some (k, c, rest) := by
+  unfold readTag putTag
+  rw [List.append_assoc, read_put k _ hk]
+  simp only [read_put c rest hc, Option.map_some]
+
+theorem readTag_only (bs : List Nat) (k c : Nat) (rest : List Nat) (hbs : ∀ b ∈ bs, b < 256)
+    (h : readTag bs = some (k, c, rest)) : bs = putTag k c ++ rest ∧ k < word ∧ c < word := by
+  unfold readTag at h
+  cases hr : read bs with
+  | none => simp [hr] at h
+  | some r =>
+    obtain ⟨k', tail⟩ := r
+    obtain ⟨h1, h2⟩ := read_only bs k' tail hbs hr
+    have htail : ∀ x ∈ tail, x < 256 := fun x hx => hbs x (by rw [h1]; simp [hx])
+    simp only [hr] at h
+    cases hq : read tail with
+    | none => simp [hq] at h
+    | some q =>
+      obtain ⟨c', last⟩ := q
+      obtain ⟨h3, h4⟩ := read_only tail c' last htail hq
+      simp only [hq, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      refine ⟨?_, h2, h4⟩
+      unfold putTag
+      rw [List.append_assoc, ← h3]
+      exact h1
+
 /-! ## Words of 8 bytes -/
 
 /-- A number in some bytes, the low byte first. -/

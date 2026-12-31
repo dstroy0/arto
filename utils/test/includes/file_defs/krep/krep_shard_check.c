@@ -72,6 +72,45 @@ static int check_file_written(const char *path, const void *data, unsigned long 
     return check_file_appended(path, data, count);
 }
 
+// the one open file of the walk, and the place of its next read
+static PlatformFile s_opened;
+static unsigned long long s_place;
+
+static PlatformFile *check_file_open(const char *path, const char *mode)
+{
+    (void)path;
+    (void)mode;
+    s_place = 0ULL;
+    return &s_opened;
+}
+
+static int check_file_seek(PlatformFile *file, long long offset, int whence)
+{
+    (void)file;
+    (void)whence;
+    s_place = (unsigned long long)offset;
+    return 0;
+}
+
+static embed_word check_file_read_items(void *out, embed_word size, embed_word count, PlatformFile *file)
+{
+    (void)file;
+    unsigned long long got = 0ULL;
+    (void)check_file_read_at("shard", s_place, out, (unsigned long long)size * count, &got);
+    s_place += got;
+    return (embed_word)(got / size);
+}
+
+static int check_file_close(PlatformFile *file)
+{
+    (void)file;
+    return 0;
+}
+
+#define platform_file_open check_file_open
+#define platform_file_seek check_file_seek
+#define platform_file_read_items check_file_read_items
+#define platform_file_close check_file_close
 #define platform_file_size check_file_size
 #define platform_file_read_at check_file_read_at
 #define platform_file_appended check_file_appended
@@ -79,6 +118,10 @@ static int check_file_written(const char *path, const void *data, unsigned long 
 #include "file_defs/krep/krep_io.c"
 #include "file_defs/krep/krep_sections.c"
 #include "file_defs/ksh/ksh.h"
+#undef platform_file_open
+#undef platform_file_seek
+#undef platform_file_read_items
+#undef platform_file_close
 #undef platform_file_size
 #undef platform_file_read_at
 #undef platform_file_appended
@@ -195,18 +238,26 @@ static int check_drawn(unsigned int parent, unsigned long long count, unsigned l
             const unsigned long long word = check_next();
             s_body[body + at] = (unsigned char)((word & 256ULL) ? (word & 3ULL) : word);
         }
-        parts[part].kind = 1ULL + (check_next() & 1ULL);
+        parts[part].kind = 1ULL + (check_next() % KSH_PART_LAST);
         parts[part].bytes = &s_body[body];
         parts[part].count = bytes;
         parts[part].at = 0ULL;
         ok = krep_shard_appended("shard", &parts[part], &error);
-        parts[part].at = s_size - bytes;
+        parts[part].at = s_size - KSH_TAG_BYTES - bytes;
         body += bytes;
     }
     return ok && krep_shard_ended("shard", 1, &error);
 }
 
-// indexed_put, part_back and places_apart. `*reads_hold` says whether the index read the head and one window a tag
+// the bytes that the walk asks for at the place `from`: two tags at most, and only whole ones that the file holds
+static unsigned long long check_pair(unsigned long long from)
+{
+    const unsigned long long whole = (s_size - from) / KSH_TAG_BYTES;
+    return ((whole < 2ULL) ? whole : 2ULL) * KSH_TAG_BYTES;
+}
+
+// indexed_put, part_back and places_apart. `*reads_hold` says whether the index read the head, the first tag, and once
+// at the end of each part
 static int check_round_trips(unsigned int rounds, unsigned long long most, int *reads_hold)
 {
     int holds = 1;
@@ -220,22 +271,21 @@ static int check_round_trips(unsigned int rounds, unsigned long long most, int *
         unsigned long long indexed = 0ULL;
         holds = check_drawn(parent, count, most, put) && check_indexed(&named, got, &indexed) && (named == parent) &&
                 (indexed == count);
-        int reads = (s_reads == (count + 2ULL)) && (s_from[0] == 0ULL) && (s_asked[0] == 24ULL);
+        int reads = (s_reads == (count + 2ULL)) && (s_from[0] == 0ULL) && (s_asked[0] == 24ULL) &&
+                    (s_from[1] == 24ULL) && (s_asked[1] == check_pair(24ULL));
         unsigned long long end = 24ULL;
         EngineError error;
         EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
-        for (unsigned long long part = 0ULL; holds && (part <= count); part += 1ULL)
+        for (unsigned long long part = 0ULL; holds && (part < count); part += 1ULL)
         {
-            const unsigned long long left = s_size - end;
-            reads = reads && (s_from[part + 1ULL] == end) && (s_asked[part + 1ULL] == ((left < 20ULL) ? left : 20ULL));
-            if (part < count)
-            {
-                holds = (got[part].kind == put[part].kind) && (got[part].count == put[part].count) &&
-                        (got[part].at == put[part].at) && (got[part].at >= (end + 2ULL));
-                end = got[part].at + got[part].count;
-                holds = holds && (end <= s_size);
-            }
+            holds = (got[part].kind == put[part].kind) && (got[part].count == put[part].count) &&
+                    (got[part].at == put[part].at) && (got[part].at == (end + KSH_TAG_BYTES));
+            const unsigned long long last = got[part].at + got[part].count;
+            reads = reads && ((s_from[part + 2ULL] == last) || (part == (count - 1ULL))) &&
+                    (s_asked[part + 2ULL] == check_pair(s_from[part + 2ULL]));
+            end = last + KSH_TAG_BYTES;
         }
+        holds = holds && (end == s_size);
         *reads_hold = *reads_hold && reads;
         for (unsigned long long part = 0ULL; holds && (part < count); part += 1ULL)
         {
@@ -250,32 +300,60 @@ static int check_round_trips(unsigned int rounds, unsigned long long most, int *
     return holds;
 }
 
-// stopped_refused and longer_refused: each shorter form of a shard, and the shard with 1 to 20 bytes more
+// stopped_first and longer_parts. A shorter form of a shard has an index only between two parts. It is then the shard
+// of the first parts. A shard with 1 to 20 bytes more, which is no whole part, has none
 static int check_ends(unsigned int rounds, int *longer, unsigned long long *tested)
 {
     int stopped = 1;
     for (unsigned int round = 0u; round < rounds; round += 1u)
     {
+        KrepShardPart put[CHECK_PARTS];
         KrepShardPart parts[CHECK_PARTS];
         unsigned long long count = 0ULL;
-        stopped = stopped && check_drawn(10u, 1ULL + (check_next() % 6ULL), 40ULL, parts);
+        stopped = stopped && check_drawn(10u, 1ULL + (check_next() % 6ULL), 40ULL, put);
         const unsigned long long whole = s_size;
+        unsigned long long first = 0ULL;
         for (unsigned long long size = 0ULL; size < whole; size += 1ULL)
         {
+            // `first` counts the parts that end at this size or before it
+            first += (size == (put[first].at + put[first].count + KSH_TAG_BYTES)) ? 1ULL : 0ULL;
+            const int between =
+                (first != 0ULL) && (size == (put[first - 1ULL].at + put[first - 1ULL].count + KSH_TAG_BYTES));
             s_size = size;
-            stopped = stopped && !check_indexed(EMBED_NULL, parts, &count);
+            const int indexed = check_indexed(EMBED_NULL, parts, &count);
+            stopped = stopped && (indexed == between) && (!between || (count == first));
+            for (unsigned long long part = 0ULL; stopped && between && (part < first); part += 1ULL)
+            {
+                stopped = (parts[part].kind == put[part].kind) && (parts[part].count == put[part].count) &&
+                          (parts[part].at == put[part].at);
+            }
             *tested += 1ULL;
         }
         for (unsigned long long more = 1ULL; more <= 20ULL; more += 1ULL)
         {
-            // drawn bytes, and in half the rounds an end tag again
-            s_file[(whole + more) - 1ULL] = (round & 1u) ? 0u : (unsigned char)check_next();
+            // drawn bytes, and in half the rounds the start of a tag for this place
+            const unsigned long long tag[KSH_TAG_WORDS] = {KSH_PART_CRYSTAL, 1ULL, whole, 0ULL};
+            s_file[(whole + more) - 1ULL] =
+                (round & 1u) ? (unsigned char)(tag[(more - 1ULL) / 8ULL] >> (8ULL * ((more - 1ULL) % 8ULL)))
+                             : (unsigned char)check_next();
             s_size = whole + more;
             *longer = *longer && !check_indexed(EMBED_NULL, parts, &count);
             *tested += 1ULL;
         }
     }
     return stopped;
+}
+
+// the four words of a tag at `at` of the file, the low byte first, with their CRC in the last
+static void check_tag_put(unsigned long long at, unsigned long long kind, unsigned long long count,
+                          unsigned long long place)
+{
+    unsigned long long words[KSH_TAG_WORDS] = {kind, count, place, 0ULL};
+    words[3] = crc_words(CRC_TABLE, words, 3ULL);
+    for (unsigned long long byte = 0ULL; byte < KSH_TAG_BYTES; byte += 1ULL)
+    {
+        s_file[at + byte] = (unsigned char)(words[byte / 8ULL] >> (8ULL * (byte % 8ULL)));
+    }
 }
 
 // indexed_only: a changed file that has an index is the file that the writer puts from its parts. `taken` counts them
@@ -289,10 +367,20 @@ static int check_one_form(unsigned int rounds, unsigned int *taken)
         const unsigned long long changes = 1ULL + (check_next() % 3ULL);
         for (unsigned long long change = 0ULL; change < changes; change += 1ULL)
         {
-            // small values and bytes with bit 7 make tags of other forms
             const unsigned long long word = check_next();
             s_file[16ULL + (check_next() % (s_size - 16ULL))] =
                 (unsigned char)((word & 256ULL) ? (word & 7ULL) : ((word & 512ULL) ? (128ULL | (word & 7ULL)) : word));
+        }
+        if (round & 1u)
+        {
+            // Both tags of the first part, with one word changed and the CRC right. The CRC alone then refuses nothing
+            const unsigned long long draw = check_next();
+            const unsigned long long last = parts[0].at + parts[0].count;
+            const unsigned long long kind = ((draw & 3ULL) == 0ULL) ? ((draw >> 8u) % 7ULL) : parts[0].kind;
+            const unsigned long long bytes = ((draw & 3ULL) == 1ULL) ? ((draw >> 8u) % 16ULL) : parts[0].count;
+            const unsigned long long place = ((draw & 3ULL) == 2ULL) ? ((draw >> 8u) % 64ULL) : 24ULL;
+            check_tag_put(24ULL, kind, bytes, place);
+            check_tag_put(last, kind, bytes, place);
         }
         unsigned int parent = 0u;
         unsigned long long count = 0ULL;
@@ -326,19 +414,28 @@ static void check_made(unsigned char format, unsigned char parent, const unsigne
     (void)check_file_appended("shard", bytes, count);
 }
 
-static int check_refused(unsigned char format, unsigned char parent, const unsigned char *bytes,
-                         unsigned long long count)
+// 1 where the index refuses a shard of one part, whose tags say `kind`, `count` and `place` over a body of `body`
+// bytes. `changed` names a byte of the last tag to change, or KSH_TAG_BYTES for none
+static int check_refused(unsigned char format, unsigned char parent, unsigned long long kind, unsigned long long count,
+                         unsigned long long place, unsigned long long body, unsigned long long changed)
 {
     KrepShardPart parts[CHECK_PARTS];
     unsigned long long indexed = 0ULL;
-    check_made(format, parent, bytes, count);
+    static const unsigned char room[(2u * KSH_TAG_BYTES) + 8u] = {0u};
+    check_made(format, parent, room, (2ULL * KSH_TAG_BYTES) + body);
+    check_tag_put(24ULL, kind, count, place);
+    check_tag_put(24ULL + KSH_TAG_BYTES + body, kind, count, place);
+    if (changed < KSH_TAG_BYTES)
+    {
+        s_file[24ULL + KSH_TAG_BYTES + body + changed] ^= 1u;
+    }
     return check_indexed(EMBED_NULL, parts, &indexed) == 0;
 }
 
 // two_row and two_index
 static int check_row(void)
 {
-    static const unsigned char row[10] = {1u, 3u, 7u, 8u, 9u, 2u, 1u, 5u, 0u, 0u};
+    static const unsigned char room[132] = {0u};
     static const unsigned char first[3] = {7u, 8u, 9u};
     static const unsigned char second[1] = {5u};
     const KrepShardPart put[2] = {{KSH_PART_CRYSTAL, first, 3ULL, 0ULL}, {KSH_PART_CONSTRUCTION, second, 1ULL, 0ULL}};
@@ -347,15 +444,21 @@ static int check_row(void)
     unsigned long long count = 0ULL;
     EngineError error;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
-    check_made(6u, 10u, row, EMBED_SIZEOF(row));
+    check_made(7u, 10u, room, EMBED_SIZEOF(room));
+    check_tag_put(24ULL, 1ULL, 3ULL, 24ULL);
+    check_moved(&s_file[56], first, 3ULL);
+    check_tag_put(59ULL, 1ULL, 3ULL, 24ULL);
+    check_tag_put(91ULL, 2ULL, 1ULL, 91ULL);
+    check_moved(&s_file[123], second, 1ULL);
+    check_tag_put(124ULL, 2ULL, 1ULL, 91ULL);
     const unsigned long long size = s_size;
     check_moved(s_kept, s_file, size);
     const int written = krep_shard_begun("shard", 10u, &error) && krep_shard_appended("shard", &put[0], &error) &&
                         krep_shard_appended("shard", &put[1], &error) && krep_shard_ended("shard", 1, &error) &&
-                        (s_size == size) && check_same(s_file, s_kept, size);
+                        (s_size == size) && (size == 156ULL) && check_same(s_file, s_kept, size);
     return written && check_indexed(&parent, got, &count) && (parent == 10u) && (count == 2ULL) &&
-           (got[0].kind == 1ULL) && (got[0].count == 3ULL) && (got[0].at == 26ULL) && (got[1].kind == 2ULL) &&
-           (got[1].count == 1ULL) && (got[1].at == 31ULL);
+           (got[0].kind == 1ULL) && (got[0].count == 3ULL) && (got[0].at == 56ULL) && (got[1].kind == 2ULL) &&
+           (got[1].count == 1ULL) && (got[1].at == 123ULL);
 }
 
 // a head that the checks of a crystal take: drawn sides, bits that its lanes hold, and drawn free words
@@ -444,36 +547,44 @@ int program_main(int argc, char **argv)
     (void)argv;
     check_line("row", "a shard of two parts has the bytes and the places of the Lean", check_row());
 
-    // refused_rows
-    static const unsigned char none[2] = {0u, 0u};
-    static const unsigned char counted_end[5] = {1u, 1u, 7u, 0u, 1u};
-    static const unsigned char third_kind[5] = {3u, 1u, 7u, 0u, 0u};
-    static const unsigned char empty[4] = {1u, 0u, 0u, 0u};
-    static const unsigned char past[5] = {1u, 4u, 7u, 0u, 0u};
-    static const unsigned char good[5] = {1u, 1u, 7u, 0u, 0u};
-    static const unsigned char padded[6] = {1u, 129u, 0u, 7u, 0u, 0u};
-    static const unsigned char wraps[14] = {1u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 1u, 7u, 0u, 0u};
-    check_line("refused", "no part, an end tag with a count, a kind of 3, and a part of 0 bytes",
-               check_refused(6u, 10u, none, 2ULL) && check_refused(6u, 10u, counted_end, 5ULL) &&
-                   check_refused(6u, 10u, third_kind, 5ULL) && check_refused(6u, 10u, empty, 4ULL));
+    // refused_none, and the refusals of indexed_only
+    KrepShardPart parts[CHECK_PARTS];
+    unsigned long long indexed = 0ULL;
+    static const unsigned char nothing[1] = {0u};
+    check_made(7u, 10u, nothing, 0ULL);
+    check_line("refused", "no part, a kind of 0, a kind of 5, and a part of 0 bytes",
+               !check_indexed(EMBED_NULL, parts, &indexed) && check_refused(7u, 10u, 0ULL, 1ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(7u, 10u, 5ULL, 1ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(7u, 10u, 1ULL, 0ULL, 24ULL, 0ULL, 32ULL));
     check_line("refused", "a count past the file, and a count that would wrap",
-               check_refused(6u, 10u, past, 5ULL) && check_refused(6u, 10u, wraps, 14ULL));
-    check_line("refused", "a parent of 0, a parent of 11 and a format of 5, where the same parts read under 6 and 10",
-               check_refused(6u, 0u, good, 5ULL) && check_refused(6u, 11u, good, 5ULL) &&
-                   check_refused(5u, 10u, good, 5ULL) && !check_refused(6u, 10u, good, 5ULL));
-    check_line("refused", "a count in 2 bytes where 1 is enough", check_refused(6u, 10u, padded, 6ULL));
+               check_refused(7u, 10u, 1ULL, 2ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(7u, 10u, 1ULL, ~0ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(7u, 10u, 1ULL, ~0ULL - 62ULL, 24ULL, 1ULL, 32ULL));
+    check_line("refused", "a parent of 0, a parent of 11 and a format of 6, where the same part reads under 7 and 10",
+               check_refused(7u, 0u, 1ULL, 1ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(7u, 11u, 1ULL, 1ULL, 24ULL, 1ULL, 32ULL) &&
+                   check_refused(6u, 10u, 1ULL, 1ULL, 24ULL, 1ULL, 32ULL) &&
+                   !check_refused(7u, 10u, 1ULL, 1ULL, 24ULL, 1ULL, 32ULL));
+    int changed = check_refused(7u, 10u, 1ULL, 1ULL, 0ULL, 1ULL, 32ULL);
+    for (unsigned long long byte = 0ULL; byte < KSH_TAG_BYTES; byte += 1ULL)
+    {
+        changed = changed && check_refused(7u, 10u, 1ULL, 1ULL, 24ULL, 1ULL, byte);
+    }
+    check_line("refused", "a tag of another place, and a last tag with any byte changed", changed);
 
     int reads = 1;
     check_line("index", "4,096 shards of 1 to 24 parts, 300 bytes at most, give each part back",
                check_round_trips(4096u, 300ULL, &reads));
     check_line("index", "64 shards of parts up to 40,000 bytes give each part back",
                check_round_trips(64u, 40000ULL, &reads));
-    check_line("index", "it reads the 24 bytes of the head, and 20 bytes at most at each tag", reads);
+    check_line("index", "it reads the head, the first tag, and once at the end of each part, 64 bytes at most", reads);
 
     int longer = 1;
     unsigned long long tested = 0ULL;
     const int stopped = check_ends(512u, &longer, &tested);
-    check_line("ends", "no shorter form of 512 shards has an index", stopped);
+    check_line("ends",
+               "a shorter form of 512 shards has an index between two parts alone, and gives the parts before it",
+               stopped);
     check_line("ends", "no shard with 1 to 20 bytes more has an index", longer);
 
     unsigned int taken = 0u;

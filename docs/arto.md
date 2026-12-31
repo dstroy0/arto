@@ -67,6 +67,10 @@ The device build keeps the staging region of the device in the host pool. Its ti
 
 On Linux, `arto -F <folder> <in.kcr>...` serves the sources of the crystals as a folder, read only, through FUSE. The files show at once. Arto writes a source into the cache only when a reader opens one of its files, and a read waits for its own bytes alone. `fusermount3 -u <folder>` unmounts it. Windows and macOS refuse the mount.
 
+The flag `-W` lets the mount of one shard (`.ksh`) take writes. A program can then change the bytes of a file, make the file longer or shorter, and copy another file over it. It can make no file, and it can move or remove none. Each write goes into the shard as a part of its own, after the crystals and the construction set, and those stay as they are. `-d`, `-t`, `-l` and a later mount read the files with every write in them.
+
+A sync of a file returns once the storage device has its writes. A mount that a kill ends keeps every write before its last sync. A write that stopped in the middle makes `-d` and `-t` refuse the shard, and the next mount with `-W` takes that write off. A shard with a seal beside it (`.ksg`) takes no writes, since the seal covers the whole shard. A file of a mount with `-W` opens only after the whole source is in the cache.
+
 ## The noise catalog
 
 The catalog of noise categories, the set N\*, holds 45 categories. Each one gives the law of a draw, its support, its memory, the sums that read it, its strip and the shape of its term. A term is a page, a depth along one axis, a list of points or a value for each frame. Of the 45, 18 have no term, and their draws are the floor. The Lean project in [`theory/noise_catalog/`](https://github.com/dstroy0/arto/tree/main/theory/noise_catalog) states the catalog, and the C table in [`includes/compute/instrument/noise_catalog/`](https://github.com/dstroy0/arto/tree/main/includes/compute/instrument/noise_catalog) follows it row for row.

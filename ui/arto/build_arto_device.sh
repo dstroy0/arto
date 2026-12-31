@@ -63,6 +63,8 @@ for one in $ARCHES; do
 done
 
 source "$TOP/utils/tools/toolchain_where.sh"
+# the program of Windows links no C runtime (platform.sh of base)
+PLATFORM_WINDOWS_BARE=1
 # the shared objects go into the build folder of arto, and the cache of them follows its headers
 SHARED_OBJECTS_TOP="$TOP"
 source "$BASE_INCLUDES/file_defs/file_defs.sh"
@@ -74,7 +76,7 @@ PORTABLE=(codecs/tower file_defs/kcr codecs/kcr file_defs/krep formats/stack for
           formats/dicom codecs/ljpeg formats/splice formats/npy formats/nrrd formats/nifti formats/parquet formats/fits codecs/rice
           codecs/plio codecs/hcompress compute/instrument/noise_catalog)
 INCLUDES=(-I "$TOP/includes" -I "$BASE_INCLUDES/codecs/crc" -I "$BASE_INCLUDES/formats/stack" -I "$TOP")
-SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,error}.c)
+SOURCES=("${PROGRAM[@]}" "$TOP/includes/compute/entry"/entry_{files,zarr,source,listing,seal,crystal,change,error}.c)
 for portable in "${PORTABLE[@]}"; do
     for includes in "$TOP/includes" "$BASE_INCLUDES" "$EXPORT_INCLUDES"; do
         [ -d "$includes/$portable" ] || continue
@@ -132,10 +134,13 @@ MINGW* | MSYS* | CYGWIN*)
         done
         nvcc "${HOST_FLAGS[@]}" -dlink -dlto -cubin "-arch=sm_$arch" -o "$stem.sm_$arch.cubin" "${cubins[@]}" || exit 1
     done
+    # the entry of the program and the calls of memory that a compiler emits, in place of a C runtime
+    exact_types_bare_built "$OUT/bare" || exit 1
     # The objects of the .cu sources come before those of the platform. The linker then reads each call of arto before
     # the weak default of the platform, and takes no second definition
-    clang "--target=$TARGET" -g "${LINK_WORDS[@]}" -Wl,/OPT:REF -Wl,/OPT:ICF -o "$BINARY" "${C_OBJECTS[@]}" \
-        "${CU_OBJECTS[@]}" "${DEVICE_OBJECTS[@]}" "${EXACT_TYPES_LIBRARIES[@]}" || exit 1
+    clang "--target=$TARGET" -g -nostdlib "${LINK_WORDS[@]}" -Wl,/OPT:REF -Wl,/OPT:ICF -o "$BINARY" "${C_OBJECTS[@]}" \
+        "${CU_OBJECTS[@]}" "${DEVICE_OBJECTS[@]}" "${EXACT_TYPES_BARE_OBJECTS[@]}" "${PLATFORM_WINDOWS_LINK[@]}" \
+        "${EXACT_TYPES_LIBRARIES[@]}" || exit 1
     ;;
 *)
     EXACT_TYPES_EXTRA=("${INCLUDES[@]}" "${FILE_DEFS_MMGR_FLAGS[@]}")

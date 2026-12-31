@@ -5,11 +5,12 @@
 // run these. One body thus writes, checks and reads a crystal
 #include "entry_crystal.h"
 #include "base/error_frame/error_note.h"
-#include "file_defs/kcr/tower_level.h"
-#include "platform/platform.h"
 #include "cellularum_laboro/cellularum_laboro.h"
+#include "entry_change.h"
 #include "entry_names.h"
+#include "file_defs/kcr/tower_level.h"
 #include "memoria_operor/memoria_operor.h"
+#include "platform/platform.h"
 
 // the head words of `head` that no code sets, put on `stream`: the lane offset, the leaves, the parent and the basis
 static void entry_head_words(EngineStream *stream, const EngineStream *head)
@@ -416,6 +417,13 @@ static int entry_member_placed(const EntryParentFolder *folder, const char *name
            ENGINE_IO(entry_directories_make(path, 0, &made) != 0, path, folder->error);
 }
 
+int entry_member_path(const char *folder, const char *name, unsigned long long name_length, char *path,
+                      embed_word capacity, EngineError *error)
+{
+    const EntryParentFolder filed = {folder, error, EMBED_NULL, 0ULL};
+    return entry_member_placed(&filed, name, name_length, path, capacity);
+}
+
 // The file of member `member` of `side` under the folder removed. A name that the bridge refuses names no file of it
 static void entry_member_removed(const EntryParentFolder *folder, const EngineSideBytes *side,
                                  unsigned long long member)
@@ -470,39 +478,19 @@ static int entry_side_listed(const EngineSideBytes *side, unsigned long long fil
     return ok;
 }
 
-// A shard's files: its construction set, the last part, read as entry_shard_filed reads it
+// A shard's files: its construction set read as entry_shard_filed reads it
 static int entry_shard_listed(const char *shard, EntryParentFile each, void *context, EngineError *error)
 {
-    unsigned long long count = 0ULL;
-    unsigned int parent = 0u;
-    int ok = (krep_shard_indexed(shard, &parent, EMBED_NULL, 0ULL, &count, error) != 0) &&
-             ENGINE_CHECK(count >= 1ULL, &count, error, ENGINE_ERROR_LOGIC);
-    // the parts and the construction set end with this call: cells of the temporary tier
-    KrepShardPart *const parts =
-        ok ? (KrepShardPart *)platform_cell_cleared((embed_word)count, EMBED_SIZEOF(KrepShardPart),
-                                                    platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    unsigned long long indexed = 0ULL;
-    ok = ok && ENGINE_CHECK(parts != EMBED_NULL, &parts, error, ENGINE_ERROR_RESOURCE) &&
-         (krep_shard_indexed(shard, EMBED_NULL, parts, count, &indexed, error) != 0) &&
-         ENGINE_CHECK((indexed == count) && (parts[count - 1ULL].kind == KSH_PART_CONSTRUCTION), &indexed, error,
-                      ENGINE_ERROR_LOGIC);
-    const unsigned long long set_count = ok ? parts[count - 1ULL].count : 0ULL;
-    unsigned char *const set_bytes =
-        ok ? (unsigned char *)platform_cell_taken((embed_word)set_count + 1u, platform_place_g_program_owner,
-                                                  PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    KrepFileRead set = {set_bytes, set_count, 0ULL, 0};
+    EntryParts parts;
+    if (!entry_parts_read(shard, &parts, error))
+    {
+        return 0;
+    }
     EngineSideBytes side;
-    EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
-    unsigned long long leaves = 0ULL;
-    ok = ok && ENGINE_CHECK(set_bytes != EMBED_NULL, &set_bytes, error, ENGINE_ERROR_RESOURCE) &&
-         (krep_shard_part_read(shard, &parts[count - 1ULL], set_bytes, error) != 0) &&
-         (krep_construction_counted(&set, &leaves, error) != 0) &&
-         (krep_construction_parse(&set, leaves, &side, error) != 0) &&
-         entry_side_listed(&side, (parent == KREP_PARENT_ZARR) ? side.leaves : 1ULL, each, context, error);
-    platform_cell_released(set_bytes, platform_place_g_program_owner);
-    platform_cell_released(parts, platform_place_g_program_owner);
+    const int ok =
+        entry_parts_side(shard, &parts, &side, error) &&
+        entry_side_listed(&side, (parts.parent == KREP_PARENT_ZARR) ? side.leaves : 1ULL, each, context, error);
+    entry_parts_given(&parts);
     krep_side_release(&side);
     return ok;
 }
@@ -2894,45 +2882,24 @@ static int entry_zarr_shard_filed(const char *shard, const KrepShardPart *parts,
 int entry_shard_filed(const char *shard, const char *folder, const EntryFileHeard *heard, unsigned long long lanes_most,
                       EngineSampleRecord *record, EngineError *error)
 {
-    // the tags alone give the parts, and each part comes from the disk as the load reaches it
-    unsigned long long count = 0ULL;
-    unsigned int parent = 0u;
-    int ok = (krep_shard_indexed(shard, &parent, EMBED_NULL, 0ULL, &count, error) != 0) &&
-             ENGINE_CHECK(count >= 1ULL, &count, error, ENGINE_ERROR_LOGIC);
-    const embed_word cells = (embed_word)count + 1u;
-    // the parts, the roots and the construction set end with this call: cells of the temporary tier
-    KrepShardPart *const parts =
-        ok ? (KrepShardPart *)platform_cell_cleared(cells, EMBED_SIZEOF(KrepShardPart), platform_place_g_program_owner,
-                                                    PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    EngineSignum *const roots =
-        ok ? (EngineSignum *)platform_cell_cleared(cells, EMBED_SIZEOF(EngineSignum), platform_place_g_program_owner,
-                                                   PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    unsigned long long indexed = 0ULL;
-    ok = ok && ENGINE_CHECK((parts != EMBED_NULL) && (roots != EMBED_NULL), &parts, error, ENGINE_ERROR_RESOURCE) &&
-         (krep_shard_indexed(shard, EMBED_NULL, parts, count, &indexed, error) != 0) &&
-         ENGINE_CHECK(indexed == count, &indexed, error, ENGINE_ERROR_LOGIC);
-    // the crystals come first, one for each image or tile in the parent's order, and the construction set last
-    const unsigned long long images = count - 1ULL;
-    for (unsigned long long part = 0ULL; ok && (part < count); part += 1ULL)
+    // The tags alone give the parts, and each part comes from the disk as the load reaches it. The crystals come first,
+    // one for each image or tile in the parent's order, and the construction set after them. The changes after the set
+    // are entry_changes_filed's
+    EntryParts read;
+    if (!entry_parts_read(shard, &read, error))
     {
-        ok = ENGINE_CHECK(parts[part].kind == ((part < images) ? KSH_PART_CRYSTAL : KSH_PART_CONSTRUCTION),
-                          &parts[part], error, ENGINE_ERROR_LOGIC);
+        return 0;
     }
+    KrepShardPart *const parts = read.parts;
+    const unsigned int parent = read.parent;
+    const unsigned long long images = read.set;
+    // the roots end with this call: a cell of the temporary tier
+    EngineSignum *const roots = (EngineSignum *)platform_cell_cleared(
+        (embed_word)images + 1u, EMBED_SIZEOF(EngineSignum), platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
     EngineSideBytes side;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &side, .bytes = EMBED_SIZEOF(side), .val = 0);
-    unsigned char *const set_bytes =
-        ok ? (unsigned char *)platform_cell_taken((embed_word)parts[images].count + 1u, platform_place_g_program_owner,
-                                                  PLATFORM_TIER_TEMPORARY)
-           : EMBED_NULL;
-    KrepFileRead set = {set_bytes, ok ? parts[images].count : 0ULL, 0ULL, 0};
-    unsigned long long leaves = 0ULL;
-    ok = ok && ENGINE_CHECK(set_bytes != EMBED_NULL, &set_bytes, error, ENGINE_ERROR_RESOURCE) &&
-         (krep_shard_part_read(shard, &parts[images], set_bytes, error) != 0) &&
-         (krep_construction_counted(&set, &leaves, error) != 0) &&
-         (krep_construction_parse(&set, leaves, &side, error) != 0);
-    platform_cell_released(set_bytes, platform_place_g_program_owner);
+    int ok = ENGINE_CHECK(roots != EMBED_NULL, &roots, error, ENGINE_ERROR_RESOURCE) &&
+             entry_parts_side(shard, &read, &side, error);
     if (ok && (parent == KREP_PARENT_ZARR))
     {
         ok = entry_zarr_shard_filed(shard, parts, images, &side, folder, heard, lanes_most, roots, record, error);
