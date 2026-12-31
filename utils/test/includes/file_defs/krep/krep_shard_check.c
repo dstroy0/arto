@@ -446,7 +446,10 @@ static int check_one_form(unsigned int rounds, unsigned int *taken)
 // the file: the opening, the format word, the parent and these bytes
 static void check_made(unsigned char format, unsigned char parent, const unsigned char *bytes, unsigned long long count)
 {
-    static const unsigned char opening[16] = {'K', 'R', 'E', 'P', 0u, 0u, 0u, 0u, 'K', 'S', 'H', 0u, 1u, 0u, 0u, 0u};
+    // The Lean takes the opening as given. The writer of a shard puts this number of layout in the head
+    static const unsigned char opening[16] = {
+        'K', 'R', 'E', 'P', 0u, 0u, 0u, 0u, 'K', 'S', 'H', 0u,
+        (unsigned char)KREP_LAYOUT_WRITTEN(KREP_TYPE_WORD('K', 'S', 'H', '\0')), 0u, 0u, 0u};
     const unsigned char limbs[8] = {format, 0u, 0u, 0u, parent, 0u, 0u, 0u};
     const long long file = check_file_made("shard");
     (void)check_file_put(file, opening, EMBED_SIZEOF(opening));
