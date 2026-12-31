@@ -1174,7 +1174,7 @@ static int entry_shard_part(const EntryCrystalIngest *ingest, const EngineSideBy
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &file, .bytes = EMBED_SIZEOF(file), .val = 0);
     EngineSeal back_seal;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &back_seal, .bytes = EMBED_SIZEOF(back_seal), .val = 0);
-    KrepFileRead read = {cell, bytes, 0ULL, 0};
+    KrepFileRead read = {.bytes = cell, .size = bytes};
     unsigned short *const again =
         ok ? (unsigned short *)platform_cell_cleared(lanes, EMBED_SIZEOF(unsigned short),
                                                      platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY)
@@ -1657,7 +1657,7 @@ static int entry_batch_sealed(const EntryCrystalIngest *ingest, const EngineSide
                       ENGINE_ERROR_LOGIC);
     record->crystal_written = ok ? 1ULL : 0ULL;
     compression_cells_release(&tile->cells);
-    KrepFileRead read = {tile->crystal, tile->bytes, 0ULL, 0};
+    KrepFileRead read = {.bytes = tile->crystal, .size = tile->bytes};
     EngineStream *const file = &tile->file;
     ok = ok && krep_crystal_parse(&read, file, &tile->back_seal, writer->base, error);
     if (ok)
@@ -2506,7 +2506,7 @@ static int entry_shard_loaded(const char *shard, const KrepShardPart *part, cons
     // the part's bytes end with this call: a cell of the temporary tier
     unsigned char *const bytes = (unsigned char *)platform_cell_taken(
         (embed_word)part->count + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
-    KrepFileRead crystal = {bytes, part->count, 0ULL, 0};
+    KrepFileRead crystal = {.bytes = bytes, .size = part->count};
     // the parse copies what it keeps, and so the part's bytes go back at once
     int ok = ENGINE_CHECK(bytes != EMBED_NULL, &bytes, error, ENGINE_ERROR_RESOURCE) &&
              (krep_shard_part_read(shard, part, bytes, error) != 0) &&
@@ -2552,7 +2552,7 @@ static int entry_load_begun(const char *shard, const KrepShardPart *part, const 
     // the part's bytes end with this call: a cell of the temporary tier
     unsigned char *const bytes = (unsigned char *)platform_cell_taken(
         (embed_word)part->count + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
-    KrepFileRead crystal = {bytes, part->count, 0ULL, 0};
+    KrepFileRead crystal = {.bytes = bytes, .size = part->count};
     // the parse copies what it keeps, and so the part's bytes go back at once
     int ok = ENGINE_CHECK(bytes != EMBED_NULL, &bytes, error, ENGINE_ERROR_RESOURCE) &&
              (krep_shard_part_read(shard, part, bytes, error) != 0) &&

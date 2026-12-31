@@ -192,12 +192,10 @@ int krep_store_written(const char *path, const void *bytes, unsigned long long s
     return 0;
 }
 
-int krep_store_taken(const char *path, const unsigned char **bytes, unsigned long long *size, int *mapped)
+int krep_store_taken(const char *path, KrepFileRead *read)
 {
     (void)path;
-    *bytes = EMBED_NULL;
-    *size = 0ULL;
-    *mapped = 0;
+    EMBED_CALL(memor.set, MemoriaCfg, .dst = read, .bytes = EMBED_SIZEOF(*read), .val = 0);
     return 0;
 }
 

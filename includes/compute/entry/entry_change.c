@@ -78,7 +78,7 @@ int entry_parts_side(const char *shard, const EntryParts *parts, EngineSideBytes
 {
     EMBED_CALL(memor.set, MemoriaCfg, .dst = side, .bytes = EMBED_SIZEOF(*side), .val = 0);
     unsigned char *const bytes = entry_part_taken(shard, &parts->parts[parts->set], error);
-    KrepFileRead set = {bytes, parts->parts[parts->set].count, 0ULL, 0};
+    KrepFileRead set = {.bytes = bytes, .size = parts->parts[parts->set].count};
     unsigned long long leaves = 0ULL;
     const int ok = (bytes != EMBED_NULL) && (krep_construction_counted(&set, &leaves, error) != 0) &&
                    (krep_construction_parse(&set, leaves, side, error) != 0);

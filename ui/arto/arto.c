@@ -1236,7 +1236,7 @@ static int arto_shard_list(const char *shard)
             // one crystal's bytes at a time, from the disk; the parse copies what it keeps
             unsigned char *const bytes = (unsigned char *)platform_cell_taken(
                 (embed_word)parts[part].count + 1u, platform_place_g_program_owner, PLATFORM_TIER_TEMPORARY);
-            KrepFileRead crystal = {bytes, parts[part].count, 0ULL, 0};
+            KrepFileRead crystal = {.bytes = bytes, .size = parts[part].count};
             ok = (bytes != EMBED_NULL) && (krep_shard_part_read(shard, &parts[part], bytes, &error) != 0) &&
                  (krep_crystal_parse(&crystal, &head, &seal, base, &error) != 0);
             if (ok && !based)

@@ -150,7 +150,7 @@ static int check_parsed(unsigned long long size, unsigned long long leaves, Engi
 {
     EngineError error;
     EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
-    KrepFileRead read = {s_file, size, 0ULL, 0};
+    KrepFileRead read = {.bytes = s_file, .size = size};
     return krep_construction_parse(&read, leaves, got, &error);
 }
 
@@ -179,7 +179,7 @@ static int check_round_trips(unsigned int rounds, unsigned long long most)
         {
             EngineError error;
             EMBED_CALL(memor.set, MemoriaCfg, .dst = &error, .bytes = EMBED_SIZEOF(error), .val = 0);
-            const KrepFileRead read = {s_file, size, 0ULL, 0};
+            const KrepFileRead read = {.bytes = s_file, .size = size};
             unsigned long long counted = 0ULL;
             holds = check_side_same(&side, &got) && krep_construction_counted(&read, &counted, &error) &&
                     (counted == side.leaves) && check_refused(size, side.leaves + 1ULL);
@@ -239,7 +239,7 @@ static int check_changed(unsigned int rounds, unsigned int *taken, unsigned int 
             }
             *fell += rises ? 0u : 1u;
             // the run that the code gives is the run that the writer lays from the tables
-            KrepFileRead read = {s_file, size, KREP_HEAD_BYTES, 0};
+            KrepFileRead read = {.bytes = s_file, .size = size, .at = KREP_HEAD_BYTES};
             unsigned long long head[KREP_CONSTRUCTION_HEAD_WORDS];
             unsigned long long length = 0ULL;
             const unsigned long long raw = (8ULL * ((6ULL * leaves) + 2ULL)) + names + bytes;
