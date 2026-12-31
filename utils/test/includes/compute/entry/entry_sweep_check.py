@@ -5,7 +5,8 @@
 #     python3 -I entry_sweep_check.py <arto> <arto of the faults> <arto of the host's device> <entry_calls_check>
 #                                     <folder of the cases> <out>
 #
-# Each case runs -k, -t, -l and -d, and the answer of cases.tsv must hold. A case that arto refuses must leave no
+# Each case runs -k, -t, -l and -d, and the answer of cases.tsv must hold. A case of the answer sieve runs -N alone,
+# which must end with 0 and write no file. A case that arto refuses must leave no
 # crystal. No run may end on a signal. The arto of the host's device (entry_host_device.c) codes its tiles in batches. Its
 # crystal of each case with the word sweep must equal the crystal of arto byte for byte.
 #
@@ -87,6 +88,11 @@ def case_run(row):
     source = os.path.join(cases_folder, source)
     words = [] if words == "-" else words.split()
     results = []
+    if answer == "sieve":
+        code, said = ran(arto, ["-N"] + words + [source], place)
+        results.append((code == 0, "-N ended with %d: %s" % (code, said[-300:])))
+        results.append((not files_under(place), "-N wrote a file"))
+        return name, results, None
     code, said = ran(arto, ["-k"] + words + ["-o", "made.kcr", source], place)
     results.append((code in (0, 1, 2), "-k ended with %d: %s" % (code, said[-300:])))
     if code != 0:

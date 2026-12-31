@@ -427,6 +427,43 @@ for name, chunks, codecs in (("tiled", (1, 64, 64), [BYTES]),
     case("v3_" + name, name + ".zarr", "-M 800000", "either", True)
     case("v3_%s_named" % name, name + ".zarr", "-a zyx -M 800000", "refused")
 
+# A chunk past the budget goes as slabs of itself: a run of planes on its first axis that does not fit. A zstd chunk
+# streams from one slab to the next. The store with a c axis has a chunk for each channel
+deep = np.stack([large, large[::-1]])
+for name, data, chunks, axes, codecs in (
+        ("slab", large, (4, 128, 128), "zyx", [BYTES]),
+        ("slab_zstd", large, (4, 128, 128), "zyx", [BYTES, {"name": "zstd", "configuration": {
+            "level": 3, "checksum": False}}]),
+        ("slab_zstd_streamed", smooth((8, 256, 256), np.uint16), (8, 256, 256), "zyx", [BYTES, {
+            "name": "zstd", "configuration": {"level": 3, "checksum": False}}]),
+        ("slab_channels", deep, (1, 4, 128, 128), "czyx", [BYTES]),
+        ("tiled_channels", deep, (1, 1, 64, 64), "czyx", [BYTES])):
+    group = {"zarr_format": 3, "node_type": "group", "attributes": {"ome": {"version": "0.5", "multiscales": [
+        {"axes": list(axes), "datasets": [{"path": "0"}]}]}}}
+    written(name + ".zarr/zarr.json", json.dumps(group).encode())
+    v3(name, codecs, data=data, chunks=chunks, member="0", key="c" + "/%d" * data.ndim, dimension_names=list(axes))
+    case("v3_" + name, name + ".zarr", "-M 6000000" if "streamed" in name else "-M 400000", "back")
+
+# a group in a group, and a group that names no image
+for path in ("nested.zarr", "nested.zarr/plate", "nested.zarr/plate/well"):
+    written(path + "/zarr.json", json.dumps({"zarr_format": 3, "node_type": "group", "attributes": {}}).encode())
+v3("nested", [BYTES], member="plate/well/0")
+v3("nested", [BYTES], member="plate/1")
+case("v3_nested", "nested.zarr", "-a zyx", "back")
+case("v3_nested_member", "nested.zarr", "-m plate/1 -a zyx", "either")
+case("v3_nested_no_member", "nested.zarr", "-m plate", "refused")
+
+# the sieve of the noise catalog, over an image whole and over the tiles of a TIFF and of a FITS image
+sieved = smooth((160, 200), np.uint16)
+tifffile.imwrite(at("sieve.tif"), sieved, tile=(32, 32))
+fits.PrimaryHDU(sieved.astype(np.int16)).writeto(at("sieve.fits"), overwrite=True)
+for name, source, words in (("tiff", "sieve.tif", "-"), ("tiff_tiled", "sieve.tif", "-M 200000"),
+                            ("tiff_tiled_axes", "sieve.tif", "-a yx -M 200000"),
+                            ("fits_tiled", "sieve.fits", "-M 200000"),
+                            ("fits_tiled_decode", "sieve.fits", "-M 200000 -P decode"),
+                            ("zarr_tiled", "tiled.zarr", "-m 0 -M 800000")):
+    case("sieve_" + name, source, words, "sieve")
+
 # sizes that pass 64 bits: the chunk with its image, and the image alone. No record holds such a chunk, and arto refuses
 # it. An image goes by the chunks that it holds. A store with none comes back, and one with an axis of 0 does too
 for name, shape, chunks, answer in (("wrapped", (1, 2 ** 32, 2 ** 32), (1, 2 ** 32, 2 ** 32), "refused"),

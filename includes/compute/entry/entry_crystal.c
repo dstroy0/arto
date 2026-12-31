@@ -2252,7 +2252,8 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
     ok = ok && (zarr_shard_side(&request) == 0L);
     // The construction set holds its part of the budget for the whole run, and the tiles take the rest. Each image's
     // tile then goes into the records of its chunks. The chunks that stream hold their part while their image goes,
-    // and so the tiles take the rest of the budget again without it
+    // and so the tiles take the rest of the budget again without it. Where the chunks alone pass that rest, no tile brings
+    // the run into its budget. The tiles then keep their first size, and a note names what the run needs
     const unsigned long long held_lanes = ok ? entry_held_lanes(krep_construction_held(&side), 0ULL) : 0ULL;
     const unsigned long long left = (held_lanes < ingest->lanes_most) ? (ingest->lanes_most - held_lanes) : 1ULL;
     if (ok && (ingest->lanes_most != 0ULL))
@@ -2260,9 +2261,9 @@ static int entry_zarr_shard_ingest(const EntryCrystalIngest *ingest)
         entry_zarr_tiles(&store, left);
         ok = zarr_shard_tiled(&side, store.arrays, store.count, error) == 0L;
         const unsigned long long working_lanes = ok ? entry_held_lanes(zarr_shard_working(&side), 0ULL) : 0ULL;
-        if (working_lanes != 0ULL)
+        if ((working_lanes != 0ULL) && (working_lanes < left))
         {
-            entry_zarr_tiles(&store, (working_lanes < left) ? (left - working_lanes) : 1ULL);
+            entry_zarr_tiles(&store, left - working_lanes);
             ok = zarr_shard_tiled(&side, store.arrays, store.count, error) == 0L;
         }
     }
