@@ -160,7 +160,8 @@ def packed(kind, folder, words, source, shard):
     mount.ended()
     code, said = run("--pack", *words, copy)
     listed = run("-l", copy)[1]
-    check("%s: a pack puts the writes into new crystals" % kind, code == 0 and "a write on top" not in listed)
+    check("%s: a pack puts the writes into new crystals, and says one line" % kind,
+          code == 0 and "a write on top" not in listed and said.count("\n") == 1)
     back = os.path.join(folder, "packed_back")
     code, said = run("-d", "-o", back, copy)
     check("%s: the packed shard gives the same files" % kind, code == 0 and files_of(back) == now)
@@ -267,6 +268,25 @@ for kind, made in (("tiff", tiff_made), ("zarr", zarr_made)):
     mount = Mount(shard, "-W")
     check("%s: a write with one bit changed fails -t and mounts nowhere" % kind, code != 0 and not mount.up)
     mount.ended()
+
+sealed = os.path.join(work, "sealed")
+os.makedirs(sealed)
+source, words = tiff_made(sealed)
+shard = os.path.join(sealed, "sealed.ksh")
+code, said = run("-k", "-s", *words, "-o", shard, source)
+with open(shard, "rb") as file:
+    before = file.read()
+mount = Mount(shard, "-W")
+code, said = mount.ended()
+refused = not mount.up and code != 0 and "seal" in said
+code, said = run("--pack", *words, shard)
+with open(shard, "rb") as file:
+    same = file.read() == before
+check("a shard with a seal beside it takes no writes and no pack, and stays as it is",
+      os.path.isfile(shard + ".ksg") and refused and code != 0 and "seal" in said and same)
+mount = Mount(shard)
+check("a shard with a seal beside it mounts for reads", mount.up and len(files_of(mount.files)) == 1)
+mount.ended()
 
 tiny = os.path.join(work, "tiny.tif")
 tifffile.imwrite(tiny, numpy.arange(400, dtype=numpy.uint16).reshape(20, 20))
