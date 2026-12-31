@@ -97,6 +97,7 @@ started entry_splice_check bash "$ENTRY/entry_splice_check.sh" "$ARTO" "$PYTHON"
 started entry_tiff_check bash "$ENTRY/entry_tiff_check.sh" "$ARTO" "$PYTHON"
 started entry_zarr_check bash "$ENTRY/entry_zarr_check.sh" "$ARTO" "$PYTHON"
 started entry_change_check bash "$ENTRY/entry_change_check.sh" "$ARTO" "$PYTHON"
+started entry_member_check "$PYTHON" -I "$ENTRY/entry_member_check.py" "$ARTO"
 started entry_sweep_files "$PYTHON" -I "$ENTRY/entry_sweep_files.py" "$SWEEP/files"
 ended
 started entry_sweep_check "$PYTHON" -I "$ENTRY/entry_sweep_check.py" "$ARTO" "$TOP/build/arto_fault_host/arto_fault" \

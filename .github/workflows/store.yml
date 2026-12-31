@@ -8,6 +8,8 @@
 # holds the shard to its rows. The check entry_stop_check stops arto at points spread over a compress, with no chance to
 # clean up. Each stop must leave the source or a whole crystal.
 #
+# The check entry_member_check holds arto to a refusal where two members of a source are one file on the system.
+#
 # The check layout_check holds what arto does with a crystal for each number of layout in its head.
 #
 # The stop check here compresses a source of 4 x 256 x 256 samples. A run by hand takes 6 x 1,024 x 1,024. The smaller
@@ -98,6 +100,13 @@ jobs:
           [ -f "$arto.exe" ] && arto="$arto.exe"
           "$(command -v python3 || command -v python)" -I utils/test/includes/compute/entry/entry_stop_check.py \
               "$arto" 48 4 256 256
+
+      - name: entry_member_check
+        shell: bash
+        run: |
+          arto=build/arto/arto
+          [ -f "$arto.exe" ] && arto="$arto.exe"
+          "$(command -v python3 || command -v python)" -I utils/test/includes/compute/entry/entry_member_check.py "$arto"
 
       - name: layout_check
         shell: bash
