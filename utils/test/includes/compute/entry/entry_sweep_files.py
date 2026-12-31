@@ -453,6 +453,16 @@ case("v3_nested", "nested.zarr", "-a zyx", "back")
 case("v3_nested_member", "nested.zarr", "-m plate/1 -a zyx", "either")
 case("v3_nested_no_member", "nested.zarr", "-m plate", "refused")
 
+# sources that arto refuses with a reason: complex elements, and TIFF tiles of a JPEG process that it does not decode
+np.save(at("npy_complex64.npy"), smooth((3, 12, 14), np.float32).astype(np.complex64))
+case("npy_complex64", "npy_complex64.npy", "-a zyx", "refused")
+lossy = np.dstack([smooth((128, 128), np.uint8)] * 3)
+tifffile.imwrite(at("lossy_channels.tif"), lossy, photometric="rgb", tile=(64, 64), compression="jpeg")
+case("tiff_lossy_channels", "lossy_channels.tif", "-", "refused")
+tifffile.imwrite(at("lossy.tif"), lossy[..., 0], tile=(64, 64), compression="jpeg")
+case("tiff_lossy", "lossy.tif", "-", "refused")
+case("tiff_lossy_tiled", "lossy.tif", "-M 100000", "refused")
+
 # the sieve of the noise catalog, over an image whole and over the tiles of a TIFF and of a FITS image
 sieved = smooth((160, 200), np.uint16)
 tifffile.imwrite(at("sieve.tif"), sieved, tile=(32, 32))
