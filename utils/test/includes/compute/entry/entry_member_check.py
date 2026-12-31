@@ -153,6 +153,20 @@ def stopped(arto, room):
     return results
 
 
+def unlocked(arto, room):
+    """The folders of a kill before the lock is there: one with no file goes away, and one with a file stays."""
+    crystal, back = os.path.join(room, "small.kcr"), os.path.join(room, "unlocked.back")
+    os.makedirs(os.path.join(back, ".1.0.writing", "files"))
+    os.makedirs(os.path.join(back, ".2.0.writing"))
+    os.makedirs(os.path.join(back, ".3.0.writing", "files"))
+    with open(os.path.join(back, ".3.0.writing", "files", "own.txt"), "wb") as own:
+        own.write(b"a file of the user")
+    done = subprocess.run([arto, "-d", "-o", back, crystal], capture_output=True, check=False)
+    return [(done.returncode == 0, "a -d beside such folders ended with %d" % done.returncode),
+            (stages(back) == [".3.0.writing"], "the folders with no lock are now %s" % stages(back)),
+            (b"a file of the user" in contents(back), "a folder with no lock lost its file")]
+
+
 def refused(arto, room):
     """A move that the system refuses after another one. The check holds a file on Windows, and a folder elsewhere."""
     if os.name != "nt" and os.geteuid() == 0:
@@ -237,7 +251,7 @@ def main():
             if not passed:
                 print("  FAIL  %s: %s" % (case, what))
         print("  %s: the names are %s here" % (case, "one file" if meets else "each a file"))
-    for passed, what in stopped(arto, room) + refused(arto, room):
+    for passed, what in stopped(arto, room) + unlocked(arto, room) + refused(arto, room):
         checks += 1
         failed += 0 if passed else 1
         if not passed:

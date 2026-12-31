@@ -509,6 +509,8 @@ typedef struct
 #define ENTRY_STAGE_FOLDERS 2u
 // the turns that a load tries for a name that is not there
 #define ENTRY_STAGE_TURNS 100u
+// the stages that a load tries to make before it gives up
+#define ENTRY_STAGE_TRIES 3u
 // the stages of one folder that a load looks at, and the bytes of the name of one at most
 #define ENTRY_STAGES_MOST 16u
 #define ENTRY_STAGE_NAME 64u
@@ -531,12 +533,14 @@ static void entry_stage_said(const char *path, const char *what)
     engine_note_written(&engine_note);
 }
 
-// A stage of this load made under `folder`, with its lock taken. 1, or 0 with the error set and no folder of it left
+// A stage of this load made under `folder`, with its lock taken. The folder is there a moment before its lock. A load
+// that ends in that moment can take the empty folder away (entry_stages_swept), and this one then takes the next turn.
+// 1, or 0 with the error set and no folder of it left
 static int entry_stage_begun(const char *folder, EntryStage *stage, EngineError *error)
 {
-    stage->made = 0u;
-    int named = 0;
-    for (unsigned int turn = 0u; !named && (turn < ENTRY_STAGE_TURNS); turn += 1u)
+    int begun = 0;
+    unsigned int tries = 0u;
+    for (unsigned int turn = 0u; !begun && (turn < ENTRY_STAGE_TURNS) && (tries < ENTRY_STAGE_TRIES); turn += 1u)
     {
         char name[ENTRY_STAGE_NAME];
         VerbaLinea line = mmgr_line_over(name, EMBED_SIZEOF(name));
@@ -551,19 +555,22 @@ static int entry_stage_begun(const char *folder, EntryStage *stage, EngineError 
         {
             return 0;
         }
-        named = !entry_exists(stage->path);
+        if (entry_exists(stage->path))
+        {
+            continue;
+        }
+        tries += 1u;
+        stage->made = 0u;
+        begun = (entry_directories_make(stage->files, 1, &stage->made) != 0) &&
+                (platform_file_written(stage->lock_path, stage->lock_path, 0ULL) != 0) &&
+                (platform_file_locked(stage->lock_path, &stage->lock) != 0);
+        if (!begun)
+        {
+            (void)platform_file_removed(stage->lock_path);
+            entry_directories_remove(stage->files, 1, stage->made);
+        }
     }
-    const int ok = ENGINE_IO(named, stage->path, error) &&
-                   ENGINE_IO(entry_directories_make(stage->files, 1, &stage->made) != 0, stage->files, error) &&
-                   ENGINE_IO((platform_file_written(stage->lock_path, stage->lock_path, 0ULL) != 0) &&
-                                 (platform_file_locked(stage->lock_path, &stage->lock) != 0),
-                             stage->lock_path, error);
-    if (!ok && named)
-    {
-        (void)platform_file_removed(stage->lock_path);
-        entry_directories_remove(stage->files, 1, stage->made);
-    }
-    return ok;
+    return ENGINE_IO(begun, stage->path, error);
 }
 
 // a folder that goes away with all that it holds. `path` is the place of the walk, and `length` its bytes
@@ -657,7 +664,10 @@ static void entry_stage_heard(void *context, const char *name, int folder)
 
 // The stages that other loads left under `folder`, after a load that ended well. One whose lock is free goes away, as
 // its writer ended before its files were in their places. One whose lock another process holds, or that has no lock,
-// stays. A note names each of them
+// stays. A note names each of them.
+//
+// A process that ended between its folder and its lock leaves a folder with no file in it. That one goes away too, as
+// the system removes a folder only where it is empty
 static void entry_stages_swept(const char *folder)
 {
     EntryStages stages;
@@ -674,6 +684,17 @@ static void entry_stages_swept(const char *folder)
         {
             entry_stage_said(stage.path, ": a write of arto that stopped left this folder, and arto takes it away\n");
             entry_stage_cleared(&stage, ENTRY_STAGE_FOLDERS);
+            continue;
+        }
+        const int locked = entry_is_file(stage.lock_path);
+        if (!locked)
+        {
+            (void)platform_folder_removed(stage.files);
+        }
+        const int gone = !locked && platform_folder_removed(stage.path);
+        if (gone)
+        {
+            entry_stage_said(stage.path, ": a write of arto that stopped left this empty folder, and arto took it away\n");
         }
         else
         {
