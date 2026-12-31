@@ -32,4 +32,13 @@ said -k -a zyx -o volume.kcr volume.nrrd
 said -t volume.kcr
 said -d -o back volume.kcr
 cmp volume.nrrd back/volume.nrrd || { echo "  FAIL  the file back differs from the source"; exit 1; }
-echo "  binary_check: $(basename "$ARTO") starts, and the file comes back byte for byte"
+# With no -k the compress removes the source. A copy in another folder stays, and the file back must equal it
+mkdir -p aside plain plain_back
+cp volume.nrrd aside/volume.nrrd
+cp volume.nrrd plain/volume.nrrd
+said -a zyx plain/volume.nrrd
+[ ! -e plain/volume.nrrd ] || { echo "  FAIL  a compress with no -k kept the source"; exit 1; }
+said -t plain/volume.nrrd.kcr
+said -d -o plain_back plain/volume.nrrd.kcr
+cmp aside/volume.nrrd plain_back/volume.nrrd || { echo "  FAIL  the file back with no -k differs from the source"; exit 1; }
+echo "  binary_check: $(basename "$ARTO") starts, and the file comes back byte for byte, with -k and with no -k"
