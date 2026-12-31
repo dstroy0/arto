@@ -19,6 +19,23 @@ Keep the two files together. The crystal holds the samples, and the construction
 
 **The format can still change.** Until it settles, a new version of arto does not have to read the crystals of an earlier one. Keep the program that wrote your crystals, or keep each source with the flag `-k`.
 
+### The number of a layout
+
+The head of each crystal, construction set and shard holds the number of its layout. This arto writes 2, and it reads 1 and 2 in the layout of today. Where the form of a file or its seal stops `-t` and `-d`, arto names the file from its head. The name follows the words of the refusal, and `-d` writes no file:
+
+| the head holds | arto says of a crystal |
+| --- | --- |
+| a number above 2 | a crystal of a later version than this reader (its head holds 3, and this reader takes 1 to 2) |
+| 0 | a crystal in a layout that this reader does not know (its head holds 0, and this reader takes 1 to 2) |
+| 1 | a crystal of version 1 in a layout that this reader does not know, or a damaged one (its head holds 1, and this reader takes 1 to 2) |
+| 2 | a damaged crystal (its head holds 2, and this reader takes 1 to 2) |
+
+For example: `arto: old.kcr: did not verify against its seal: a crystal of version 1 in a layout that this reader does not know, or a damaged one (its head holds 1, and this reader takes 1 to 2) (error type 3, part 10, site 814, status 0)`. The words of a construction set and of a shard are the same, with their names. A fault of the disk or of memory gets no name.
+
+The number in the head tells only how the file is laid out. A shard of a zarr store also holds the version of the rule that cut the store into crystals. Where that version is another one, arto refuses the shard after its head passes. Its note then names both versions.
+
+The files that this arto writes hold 2, and arto 05119d3 and each earlier arto refuse them, since an arto that writes 1 reads 1 alone. Of a crystal or a shard of number 2 it says `did not verify against its seal (error type 2, part 10, site 515, status 0)` under `-t`, and `did not load against its seal` under `-d`, with site 828 for a construction set. It writes no file. Read each crystal with the arto that wrote it, or with a later one.
+
 ## What it reads
 
 Arto reads zarr, OME-zarr and N5, TIFF and OME-TIFF, HDF5 and IMS, npy and npz, NRRD, NIfTI, DICOM, `.stack`, FITS and Parquet. An npy file does not name its axes, and `-a zyx` names them. A TIFF of more than one sample at each point, as a color file is, gives each sample a plane of a c axis. A TIFF sample holds 8, 16, 32 or 64 bits, and the file can take Predictor 2 or, for floating-point samples, Predictor 3.

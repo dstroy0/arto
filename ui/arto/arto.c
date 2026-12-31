@@ -262,6 +262,20 @@ static void arto_failed(const char *path, const char *what, const EngineError *e
         arto_say(1, &line);
         return;
     }
+    // A fault of the form of a k-file names the file from its head (krep_head.h). The name gives its type, and the
+    // number of its layout against the numbers of this reader. The checks of krep and of the seal of entry find such
+    // a fault. A fault of the disk, of memory or of a format inside the file has no such name
+    if ((error->type == ENGINE_ERROR_LOGIC) &&
+        ((error->module == ENGINE_MODULE_KREP) || (error->module == ENGINE_MODULE_ENGINE)))
+    {
+        char named[ARTO_LINE_BYTES];
+        VerbaLinea name = mmgr_line_over(named, EMBED_SIZEOF(named));
+        if (krep_layout_said(path, &name) && mmgr_line_ok(&name))
+        {
+            mmgr_line_put(&line, ": ");
+            mmgr_line_put(&line, named);
+        }
+    }
     mmgr_line_put(&line, " (error type ");
     mmgr_line_decimal(&line, (unsigned long long)error->type, 1u);
     mmgr_line_put(&line, ", part ");
