@@ -1297,6 +1297,14 @@ static int arto_list(const char *crystal)
     return 1;
 }
 
+// 1 where a seal (.ksg) lies beside the shard. It covers the whole shard, and one byte more in the shard breaks it. The
+// answer is 1 too where the path of the seal does not fit
+static int arto_sealed(const char *shard)
+{
+    char seal[ENTRY_PATH_CAPACITY];
+    return !arto_suffixed(seal, EMBED_SIZEOF(seal), shard, KSG_SUFFIX) || entry_exists(seal);
+}
+
 // the folder of a pack beside its shard, which holds the files with every write in them, and the new shard beside it
 #define ARTO_PACK_FILES ".unpacked"
 #define ARTO_PACK_SHARD ".packing"
@@ -1370,8 +1378,12 @@ static const char *arto_pack_made(const ArtoArgs *args, const char *shard, const
     inner.mode = ARTO_COMPRESS;
     inner.out = packed;
     inner.keep = 0;
-    inner.quiet = 1;
-    if (arto_compress(&inner, source) == 0)
+    // the pack says one line of its own, and the compress inside it none
+    const int quiet = s_arto_quiet;
+    s_arto_quiet = 1;
+    const int compressed = arto_compress(&inner, source);
+    s_arto_quiet = quiet;
+    if (compressed == 0)
     {
         return "its files with their writes did not compress";
     }
@@ -1396,6 +1408,11 @@ static int arto_pack(const ArtoArgs *args, const char *shard)
     if ((entry_is_shard(shard) == 0) || (args->out != EMBED_NULL) || (args->sealed != 0))
     {
         arto_failed(shard, "--pack takes a shard (.ksh), with no -o and no -s", &error);
+        return 0;
+    }
+    if (arto_sealed(shard))
+    {
+        arto_failed(shard, "it has a seal (.ksg) beside it, which a pack would break", &error);
         return 0;
     }
     if (!arto_suffixed(folder, EMBED_SIZEOF(folder), shard, ARTO_PACK_FILES) ||
@@ -1993,11 +2010,15 @@ static int arto_mount(const ArtoArgs *args)
             arto_text(1, "arto: -W takes one shard (.ksh)\n");
             ok = 0;
         }
+        else if ((args->sealed != 0) || arto_sealed(ctx->crystals[0].path))
+        {
+            arto_failed(ctx->crystals[0].path, "it has a seal (.ksg) beside it, which a write would break", &error);
+            ok = 0;
+        }
         else if (krep_shard_resumed(ctx->crystals[0].path, EMBED_NULL, EMBED_NULL, 0ULL, &parts, &error) == 0)
         {
             arto_failed(ctx->crystals[0].path,
-                        "it did not open for writes: it is damaged, sealed by a .ksg, or another program writes to it",
-                        &error);
+                        "it did not open for writes: it is damaged, or another program writes to it", &error);
             ok = 0;
         }
         held = ok;
