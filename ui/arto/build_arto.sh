@@ -66,9 +66,21 @@ MINGW* | MSYS* | CYGWIN*)
     # does for the device arto of build_arto_device.sh
     CC=clang
     source "$EXPORT_INCLUDES/program/build_parts/lto_words.sh"
-    clang --target=x86_64-pc-windows-msvc "${LTO_WORDS[@]}" "${LINK_WORDS[@]}" -std=c11 -O2 -g -Wall -Wextra \
-        -Wl,/OPT:REF -Wl,/OPT:ICF "${EXACT_TYPES_FLAGS[@]}" "${INCLUDES[@]}" -I "$TOP" \
-        -o "$OUT/$NAME.exe" "${SOURCES[@]}" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" || exit 1
+    source "$EXPORT_INCLUDES/program/build_parts/export_sources.sh"
+    TARGET=x86_64-pc-windows-msvc
+    # The program has no C runtime. export gives its entry and its thread storage. The string shim of MMgr gives the
+    # calls of memory that the compiler emits. The two compile with no LTO, which can make such a call after it dropped the shim
+    RUNTIME=()
+    for source in "$EXPORT_WINDOWS_RUNTIME" "$DEPS/mmgr/src/config/mmgr_string_shim.c"; do
+        object="$OUT/$(basename "${source%.c}").o"
+        clang --target=$TARGET -std=c11 -O2 -g -Wall -Wextra -ffreestanding -fno-builtin "${EXACT_TYPES_FLAGS[@]}" -c \
+            -o "$object" "$source" || exit 1
+        RUNTIME+=("$object")
+    done
+    clang --target=$TARGET "${LTO_WORDS[@]}" "${LINK_WORDS[@]}" -std=c11 -O2 -g -Wall -Wextra \
+        -nostdlib -Xlinker -NODEFAULTLIB -Wl,/OPT:REF -Wl,/OPT:ICF "${EXACT_TYPES_FLAGS[@]}" "${INCLUDES[@]}" -I "$TOP" \
+        -o "$OUT/$NAME.exe" "${SOURCES[@]}" "${RUNTIME[@]}" "${EXACT_TYPES_PLATFORM_PROGRAM[@]}" \
+        -lkernel32 -lshell32 -ladvapi32 || exit 1
     ;;
 *)
     # each linker drops the parts that no call reaches, by a word of its own
