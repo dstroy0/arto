@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 // entry_zarr.c: zarr v2 and v3, n5, and their description
 #include "base/error_frame/error_note.h"
+#include "base/exact_types/integers/exact_integer.h"
 #include "cellularum_laboro/cellularum_laboro.h"
 #include "entry_crystal.h"
 #include "memoria_operor/memoria_operor.h"
@@ -486,6 +487,40 @@ static int entry_n5(const EntryJson *json, ZarrLayout *layout)
     return 1;
 }
 
+// The bits that the bytes of an array take at most: 64 for each axis, and 4 for an element of 8 bytes. The exact
+// integer holds them all, and so the count of an array never wraps
+#define ENTRY_ZARR_COUNT_BITS ((64ULL * ENGINE_ARRAY_RANK) + 4ULL)
+
+EMBED_STATIC_ASSERT(ENTRY_ZARR_COUNT_BITS <= ORIOR_EXACT_BITS,
+                    "the exact integer holds the bytes of an array of any sizes");
+
+// the count `number` as an exact integer, from its two halves of 32 bits. 1, or 0 where the integer does not take it
+static int entry_zarr_exact(unsigned long long number, OriorExactInteger *value)
+{
+    OriorExactInteger low;
+    // each half is below 2^32, and a signed count of 64 bits holds it
+    orior_exact_from_i64((embed_i64)(number >> 32u), value);
+    orior_exact_from_i64((embed_i64)(number & 0xFFFFFFFFULL), &low);
+    return (orior_exact_shift_left(value, 32u) == ORIOR_EXACT_OK) &&
+           (orior_exact_add(value, &low, value) == ORIOR_EXACT_OK);
+}
+
+// 1 where the bytes of the array of `layout` are within the 64 bits that a crystal and its reader count in. The
+// metadata can name any sizes, and so the call counts them exactly before a step reads one of their products
+static int entry_zarr_sized(const ZarrLayout *layout)
+{
+    OriorExactInteger bytes;
+    OriorExactInteger most;
+    int ok = entry_zarr_exact(layout->extent.element_bytes, &bytes) && entry_zarr_exact(~0ULL, &most);
+    for (unsigned int axis = 0u; ok && (axis < layout->extent.rank); axis += 1u)
+    {
+        OriorExactInteger size;
+        ok = entry_zarr_exact(layout->extent.sizes[axis], &size) &&
+             (orior_exact_multiply(&bytes, &size, &bytes) == ORIOR_EXACT_OK);
+    }
+    return ok && (orior_exact_compare(&bytes, &most) <= 0);
+}
+
 int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout, char *array_root, embed_word capacity)
 {
     EMBED_CALL(memor.set, MemoriaCfg, .dst = layout, .bytes = EMBED_SIZEOF(*layout), .val = 0);
@@ -567,6 +602,17 @@ int entry_zarr_describe(const char *root, const char *member, ZarrLayout *layout
     if (ok == 0)
     {
         entry_json_release(&json);
+        return 0;
+    }
+    if (!entry_zarr_sized(layout))
+    {
+        EngineNote engine_note;
+        engine_note_begun(&engine_note);
+        mmgr_line_put(&engine_note.line, "  ");
+        mmgr_line_put(&engine_note.line, root);
+        mmgr_line_put(&engine_note.line, ": the array has more bytes than a crystal counts");
+        mmgr_line_ch(&engine_note.line, '\n');
+        engine_note_written(&engine_note);
         return 0;
     }
     for (unsigned int axis = 0u; (ome.rank == layout->extent.rank) && (axis < ome.rank); axis += 1u)

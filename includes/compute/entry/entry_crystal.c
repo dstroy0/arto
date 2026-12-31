@@ -2040,7 +2040,8 @@ static void entry_zarr_tile_chunks(const ZarrLayout *layout, int channel_axis, u
         }
         const unsigned long long size = layout->extent.sizes[at];
         const unsigned long long others = lanes / tile[at];
-        const unsigned long long chunks = (others <= left) ? ((left / others) / layout->chunk[at]) : 0ULL;
+        // others less 1 wraps past `left` where others is 0, and so the division never takes a 0
+        const unsigned long long chunks = ((others - 1ULL) < left) ? ((left / others) / layout->chunk[at]) : 0ULL;
         const unsigned long long grown = chunks * layout->chunk[at];
         tile[at] = (grown >= size) ? size : ((chunks != 0ULL) ? grown : tile[at]);
         lanes = others * tile[at];

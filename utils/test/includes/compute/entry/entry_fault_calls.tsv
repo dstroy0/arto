@@ -103,6 +103,9 @@ nrrd_describe	-1
 nrrd_read	-1
 obsignatio_bits_job	-1
 obsignatio_lanes_job	-1
+orior_exact_add	1
+orior_exact_multiply	1
+orior_exact_shift_left	1
 parquet_describe	-1
 parquet_leaves	0
 parquet_members	0

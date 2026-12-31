@@ -427,6 +427,17 @@ for name, chunks, codecs in (("tiled", (1, 64, 64), [BYTES]),
     case("v3_" + name, name + ".zarr", "-M 800000", "either", True)
     case("v3_%s_named" % name, name + ".zarr", "-a zyx -M 800000", "refused")
 
+# sizes that pass 64 bits: the image alone, its chunk alone, and both. A store with an axis of 0 has nothing to read
+for name, shape, chunks in (("wrapped", (1, 2 ** 32, 2 ** 32), (1, 2 ** 32, 2 ** 32)),
+                            ("wrapped_chunk", (1, 2 ** 32 + 3, 2 ** 32 + 3), (1, 2 ** 32, 2 ** 32)),
+                            ("wrapped_image", (4, 2 ** 33, 2 ** 33), (1, 64, 64)), ("empty", (3, 0, 14), (1, 1, 14))):
+    group = {"zarr_format": 3, "node_type": "group", "attributes": {"ome": {"version": "0.5", "multiscales": [
+        {"axes": list("zyx"), "datasets": [{"path": "0"}]}]}}}
+    written("size_%s.zarr/zarr.json" % name, json.dumps(group).encode())
+    written("size_%s.zarr/0/zarr.json" % name, json.dumps(v3_meta(shape, chunks, [BYTES])).encode())
+    case("size_" + name, "size_%s.zarr" % name, "-", "refused")
+    case("size_%s_tiled" % name, "size_%s.zarr" % name, "-M 3000000", "refused")
+
 # ---- zarr v2 and N5, by their metadata ----
 def v2_store(name, answer="any", chunks_written=True, **more):
     meta = {"zarr_format": 2, "shape": [3, 12, 14], "chunks": [1, 12, 14], "dtype": "<u2", "compressor": None,
