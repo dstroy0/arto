@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial OR LicenseRef-Educational
 # The copies of a text whose bytes are the text's own length, each one kept to the room of the place it goes to.
 #
-# A copy here is memor.cpy through EMBED_CALL. Its bytes count the text with cellul.len up to the text's own end,
-# PLATFORM_TEXT_TO_TERMINATOR.
+# A copy here is memor.cpy, through EMBED_CALL or with its record written out. Its bytes count the text with
+# cellul.len up to the text's own end, PLATFORM_TEXT_TO_TERMINATOR or POOL_BYTES.
 # That count has no bound but the text's own end. Thus such a copy is sound only where the place holds the text. The
 # length counts either in the copy's bytes or in a name that the function sets to it before.
 #
@@ -16,7 +16,7 @@
 # text up to the copy's end, its white space left out. A check that bounds a copy comes before it. Thus a change to that
 # text asks for a new read, as a change to the names does.
 #
-# The run ends with 1 in six cases. No copy of any kind has the form that START reads. A copy has no row, or a bounded copy changed since its read. A row matches no
+# The run ends with 1 in seven cases. The check misses a planted copy, or no copy has a form that START reads. A copy has no row, or a bounded copy changed since its read. A row matches no
 # copy, or the unread pass their ceiling. Or clang reads a file with an error. --rows prints a row for each copy that
 # has none, to fill in and add.
 #
@@ -36,12 +36,15 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 while (ROOT != os.path.dirname(ROOT)) and not os.path.isfile(os.path.join(ROOT, "repotools.toml")):
     ROOT = os.path.dirname(ROOT)
 
-TREES = ("includes",)
+TREES = ("includes", "ui")
 READ = os.path.join(ROOT, "utils", "maint", "source", "bounds_read.tsv")
 DATABASE = os.path.join(ROOT, "build", "bounds", "compile_commands.json")
-START = re.compile(r"EMBED_CALL\(\s*memor\.cpy\s*,\s*MemoriaCfg\s*,")
+START = re.compile(r"memor\.cpy(?:\(\s*&\(MemoriaCfg\)\s*\{|\s*,\s*MemoriaCfg\s*,)")
 FIELD = re.compile(r"\.(dst|src|bytes)\s*=\s*")
-UNBOUNDED = re.compile(r"EMBED_CALL\(\s*cellul\.len\s*,[^;]*?\.cap\s*=\s*PLATFORM_TEXT_TO_TERMINATOR")
+UNBOUNDED = re.compile(r"cellul\.len(?:\(\s*&\(CatenaFinitaCfg\)\s*\{|\s*,\s*CatenaFinitaCfg\s*,)[^;]*?"
+                       r"\.cap\s*=\s*(?:PLATFORM_TEXT_TO_TERMINATOR|POOL_BYTES)")
+# the file of the planted copies: one with no bound in each form, and one with a bound
+PLANTED = os.path.join(ROOT, "utils", "maint", "source", "bounds_planted.c")
 # the head of a function, whose body opens on the next line
 HEAD = re.compile(r"^[A-Za-z_][\w *]*?(\w+)\([^;{}]*\)\s*\n\{", re.M)
 CEILING = re.compile(r"^# unread ceiling: (\d+)$")
@@ -53,12 +56,12 @@ def squash(text):
 
 
 def balanced(text, at):
-    """the text from `at`, just past an opening parenthesis, to the one that closes it"""
+    """the text from `at`, just past the opening of a call or a record, to the bracket that closes it"""
     depth = 1
     for end in range(at, len(text)):
-        if text[end] == "(":
+        if text[end] in "({":
             depth += 1
-        elif text[end] == ")":
+        elif text[end] in ")}":
             depth -= 1
             if depth == 0:
                 return text[at:end]
@@ -106,8 +109,36 @@ def unbounded(bytes_text, body):
     return False
 
 
+def copies_of(path, text):
+    """the copies of one file whose bytes count a text without bound, and the count of its copies of every kind"""
+    found = []
+    copies = 0
+    seen = {}
+    for match in START.finditer(text):
+        copies += 1
+        copy = fields(balanced(text, match.end()))
+        if not {"dst", "src", "bytes"} <= set(copy):
+            continue
+        function, start = function_of(text, match.start())
+        if not unbounded(copy["bytes"], text[start:match.start()]):
+            continue
+        key = (function, squash(copy["dst"]), squash(copy["src"]))
+        seen[key] = seen.get(key, 0) + 1
+        # The function's text from its head to the copy's end, its white space left out. A read of the copy rests on
+        # it, since a check that bounds the copy comes before it
+        end = text.find(";", match.end())
+        digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
+        found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
+                      "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest})
+    return found, copies
+
+
 def candidates():
     """each copy whose bytes count a text without bound: its file, line, function, place, text and order in it"""
+    text = open(PLANTED, encoding="utf-8").read()
+    planted = [copy["function"] for copy in copies_of(PLANTED, text)[0]]
+    if planted != ["planted_call", "planted_name", "planted_record"]:
+        raise SystemExit("bounds_check: of three planted copies with no bound, the check found %s" % planted)
     found = []
     copies = 0
     for tree in TREES:
@@ -118,23 +149,9 @@ def candidates():
                     continue
                 path = os.path.relpath(os.path.join(folder, name), ROOT).replace(os.sep, "/")
                 text = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read()
-                seen = {}
-                for match in START.finditer(text):
-                    copies += 1
-                    copy = fields(balanced(text, match.end()))
-                    if not {"dst", "src", "bytes"} <= set(copy):
-                        continue
-                    function, start = function_of(text, match.start())
-                    if not unbounded(copy["bytes"], text[start:match.start()]):
-                        continue
-                    key = (function, squash(copy["dst"]), squash(copy["src"]))
-                    seen[key] = seen.get(key, 0) + 1
-                    # The function's text from its head to the copy's end, its white space left out. A read of the
-                    # copy rests on it, since a check that bounds the copy comes before it
-                    end = text.find(";", match.end())
-                    digest = hashlib.sha256(squash(text[start:end]).encode("utf-8")).hexdigest()[:16]
-                    found.append({"path": path, "line": text.count("\n", 0, match.start()) + 1, "function": function,
-                                  "dst": copy["dst"], "src": copy["src"], "order": seen[key], "digest": digest})
+                here, count = copies_of(path, text)
+                found += here
+                copies += count
     if copies == 0:
         raise SystemExit("bounds_check: no memor.cpy in %s has the form that this check reads" % ", ".join(TREES))
     return found
